@@ -188,14 +188,14 @@ def move_line(xz, edges, zones, inside_m=INSIDE_M, ramp=RAMP_POINTS, smooth=SMOO
             scale[~out_ok] = t
         return off * scale[:, None]
 
-    def ease_new_bends(off, rounds):
+    def ease_new_bends(off, rounds, bends=True):
         # bends the racing line does not have (on Spirit Peaks, where the zones are far from it, the
         # line swung across the road between zones and wobbled through long corners, and the bots
         # fell out of their drifts there), and bends far from the racing line's own where it turns
         # (off_bends): smooth the move more, only around them
         for _ in range(rounds):
             bad = new_bends(xz, xz + off, new_bend_m) if new_bend_m > 0 else np.zeros(n, bool)
-            if bend_tight > 0:
+            if bends and bend_tight > 0:
                 bad |= off_bends(xz, xz + off, bend_tight, bend_loose)
             if not bad.any():
                 return off, True
@@ -213,8 +213,12 @@ def move_line(xz, edges, zones, inside_m=INSIDE_M, ramp=RAMP_POINTS, smooth=SMOO
         off, clean = ease_new_bends(off, 20)
         if clean and (min_side_m <= 0 or np.array_equal(keep_off_edges(off), off)):
             break
-    if new_bend_m > 0 or bend_tight > 0:
-        off, _ = ease_new_bends(off, 500)       # no new bends wins over the last few cm from an edge
+    if new_bend_m > 0:
+        # no new bends wins over the last few cm from an edge; keeping to the racing line's bend does
+        # not (on Spirit Peaks it put the line 0.4 m from a wall), so the edges get the last word on it
+        off, _ = ease_new_bends(off, 500, bends=False)
+    if bend_tight > 0 and min_side_m > 0:
+        off = keep_off_edges(off)
     return xz + off
 
 
