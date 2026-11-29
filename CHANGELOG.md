@@ -7,6 +7,12 @@ when releasing.
 
 ## Unreleased
 
+- Bots chasing bots on a slow server: lead cars are now timed on the plugin's own clock (the time it
+  steps cars by) instead of the server clock. An empty server ticks about twice a second and each step is
+  capped, so a lead bot read about 40% of its real speed and its chaser held back 15 m. Chases with a
+  player on (full tick rate) are unchanged.
+- New plugin setting `TelemetrySkipEmptyServer` (on by default): no telemetry rows while no player is on.
+  An empty server used to fill the telemetry file overnight with bots alone.
 - New plugin setting `AvoidCars` (off by default): a bot slows for a car it would run into within
   `AvoidHorizonSeconds` (1.2 s), bots and players alike, moving or stopped, by a velocity-obstacle
   test in the racing line's frame (after ORCA). Only the car behind yields, and a bot's own chase lead
