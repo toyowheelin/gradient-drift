@@ -153,3 +153,22 @@ def test_bots_are_not_players():
     rec = recording([2.0, 2.0, 6.0], ['a', 'b', 'Traffic 16'])
     x, y, z, who = pl.drifting_samples(rec)
     assert set(who) == {'a', 'b'}
+
+
+def test_corner_zones_cover_the_outside_of_every_corner(tmp_path):
+    import corner_zones as cz
+    import track_files as tf
+    xz, edges = ring()                       # one long corner, driven clockwise so the + edge is on the left
+    edges[['PositiveEdgeZ', 'NegativeEdgeZ']] *= -1
+    zones = cz.corner_zones(edges)
+    assert len(zones) == 1 and len(zones[0]['points']) > 0.9 * len(edges)
+    side = 'Positive' if zones[0]['side'] > 0 else 'Negative'
+    assert (np.hypot(edges[side + 'EdgeX'], edges[side + 'EdgeZ']) > R).all()     # on the corner's outside
+    track = 'ring'
+    os.makedirs(tf.folder(str(tmp_path), track))
+    edges.to_csv(tf.path(str(tmp_path), 'course_edges', track), index=False)
+    cz.main(['--tracks', str(tmp_path), '--track', track])
+    z = pd.read_csv(tf.path(str(tmp_path), 'course_zones', track))
+    assert list(z.Source) == ['training']
+    cz.main(['--tracks', str(tmp_path), '--track', track, '--undo'])
+    assert not os.path.exists(tf.path(str(tmp_path), 'course_zones', track))
