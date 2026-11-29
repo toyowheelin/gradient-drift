@@ -47,6 +47,9 @@ EDGE_PERCENTILE = 95.0      # where the outer 5% of drifting samples start, eith
 MIN_SAMPLES = 40            # per point, for its row to count
 MIN_DRIVERS = 3             # different drivers per point, so one player's habit is not the course
 MAX_GAP_S = 0.5             # a car's samples further apart than this start a new stretch
+# AssettoServer names an AI car "<NamePrefix> <slot>" ("Traffic 16"): the bots, not players (a server
+# with another prefix, or the plugin's BotNames, gives its own with --bots)
+BOT_NAMES = r'^Traffic \d+$'
 COLUMNS = ['PointId', 'Samples', 'Drivers', 'PositiveX', 'PositiveZ', 'NegativeX', 'NegativeZ', 'MedianX', 'MedianZ']
 
 
@@ -62,9 +65,12 @@ def recordings(paths):
     return out
 
 
-def drifting_samples(d):
-    """(x, y, z, driver) of a recording's samples of cars drifting (MIN_KMH, MIN_SLIP_DEG)."""
+def drifting_samples(d, bots=BOT_NAMES):
+    """(x, y, z, driver) of a recording's samples of cars drifting (MIN_KMH, MIN_SLIP_DEG), bots' cars
+    (DriverName matching the bots pattern) left out."""
     d = d[np.isfinite(d.X) & np.isfinite(d.Z) & (d.X.abs() < 1e5) & (d.Z.abs() < 1e5)]
+    if bots and 'DriverName' in d:
+        d = d[~d.DriverName.astype(str).str.match(bots)]
     if 'Y' not in d:
         d = d.assign(Y=np.nan)
     xs, ys, zs, who = [], [], [], []
@@ -109,7 +115,7 @@ def across(edges, x, z):
     return i, share, dist
 
 
-def build(edges, files, line_y=None, log=print):
+def build(edges, files, line_y=None, log=print, bots=BOT_NAMES):
     """The per-point table (COLUMNS) from the recordings. line_y: the AI line's height per point, so
     a sample over or under it (another track on the same map) is not counted."""
     n = len(edges)
@@ -124,7 +130,7 @@ def build(edges, files, line_y=None, log=print):
         if not need <= set(d.columns):
             log(f'  {os.path.basename(f)}: not a recording in the AI Car Monitor\'s columns, left out')
             continue
-        x, y, z, w = drifting_samples(d)
+        x, y, z, w = drifting_samples(d, bots)
         if not len(x):
             log(f'  {os.path.basename(f)}: no drifting samples')
             continue
@@ -183,6 +189,7 @@ def main(argv=None):
     tf.tracks_arg(ap)
     ap.add_argument('--track', required=True)
     ap.add_argument('recordings', nargs='+', help='AI Car Monitor CSVs (or folders of them)')
+    ap.add_argument('--bots', default=BOT_NAMES, help=f'driver names that are bots, left out (regex; default {BOT_NAMES!r})')
     args = ap.parse_args(argv)
     edges_path = tf.path(args.tracks, 'course_edges', args.track)
     if os.path.exists(edges_path + '.before_zone_line'):
@@ -201,7 +208,7 @@ def main(argv=None):
     if not files:
         sys.exit('no recordings found')
     print(f'{args.track}: {len(files)} recording(s)')
-    table = build(edges, files, line_y)
+    table = build(edges, files, line_y, bots=args.bots)
     out = player_drift_path(args.tracks, args.track)
     if os.path.islink(out):
         os.remove(out)

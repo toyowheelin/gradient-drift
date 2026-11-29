@@ -147,3 +147,9 @@ def test_build_zones_writes_zone_edges_only_from_recordings(tmp_path, capsys):
     os.remove(tf.path(str(tmp_path), 'player_drift', track))
     bz.main(['--tracks', str(tmp_path), '--track', track])
     assert not os.path.exists(zone_path)                          # recordings gone: the old file goes
+
+
+def test_bots_are_not_players():
+    rec = recording([2.0, 2.0, 6.0], ['a', 'b', 'Traffic 16'])
+    x, y, z, who = pl.drifting_samples(rec)
+    assert set(who) == {'a', 'b'}
