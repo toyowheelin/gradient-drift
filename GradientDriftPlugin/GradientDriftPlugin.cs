@@ -153,6 +153,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
     private readonly List<float> _playerArcs = new();
     private readonly List<float> _playerSpeeds = new();     // along the line, m/s, as _playerArcs
     private readonly List<byte> _playerIds = new();         // their session ids, as _playerArcs
+    private readonly List<(float X, float Z, float Heading)> _playerPoses = new();   // their cars, as _playerArcs
     // AdaptToPlayers (PlayerAdaptation.cs): null when off. The players seen drifting this tick, for
     // their gaps to the car ahead: where, heading, along the line, speed along it.
     private readonly PlayerAdaptation? _adapt;
@@ -3049,7 +3050,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         foreach (var (state, _) in _spaced)
         {
             if (state.Heading.HasValue && _spacedIds.TryGetValue(state, out byte id)
-                && LineFrame(state.Position, state.Velocity, state.Heading.Value, out CarAvoidance.LineCar line))
+                && LineFrame(OutlineCentre(state.Position, state.Heading.Value), state.Velocity, state.Heading.Value, out CarAvoidance.LineCar line))
             {
                 _avoidCars.Add((id, true, line, state));
             }
@@ -3061,7 +3062,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 continue;
             }
             var status = car.Status;
-            if (LineFrame(status.Position, status.Velocity, status.Rotation.X + MathF.PI / 2f, out CarAvoidance.LineCar line))
+            float playerHeading = status.Rotation.X + MathF.PI / 2f;
+            if (LineFrame(OutlineCentre(status.Position, playerHeading), status.Velocity, playerHeading, out CarAvoidance.LineCar line))
             {
                 _avoidCars.Add((car.SessionId, false, line, null));
             }
@@ -3127,6 +3129,13 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 state.AvoidPaceCap += (to - state.AvoidPaceCap) * release;
             }
         }
+    }
+
+    // The middle of a car's outline (ChaseInputs: CarFrontM ahead of its position, CarRearM behind).
+    private static Vector3 OutlineCentre(Vector3 position, float heading)
+    {
+        float shift = 0.5f * (ChaseInputs.CarFrontM - ChaseInputs.CarRearM);
+        return new Vector3(position.X + shift * MathF.Cos(heading), position.Y, position.Z + shift * MathF.Sin(heading));
     }
 
     // A car in the AI line's frame (CarAvoidance.LineCar): its distance along the line (the nearest
@@ -3481,6 +3490,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         _playerArcs.Clear();
         _playerSpeeds.Clear();
         _playerIds.Clear();
+        _playerPoses.Clear();
         _adaptPlayers.Clear();
         _adaptPlayersOn = false;
         if (_lapArc == null)
@@ -3511,6 +3521,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 _playerArcs.Add(_lapArc[point]);
                 _playerSpeeds.Add(along / MathF.Max(new Vector2(forward.X, forward.Z).Length(), 1e-3f));
                 _playerIds.Add(car.SessionId);
+                _playerPoses.Add((car.Status.Position.X, car.Status.Position.Z, car.Status.Rotation.X + MathF.PI / 2f));
                 if (_adapt != null)
                 {
                     ObserveForAdaptation(car, point, _playerArcs[^1], _playerSpeeds[^1]);
@@ -3627,6 +3638,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
 
     // LeadPlayers: from the nearest player behind this bot (or its train's last car) to that tail,
     // along the line, roughly bumper to bumper; -1 = none within half a lap, or not leading.
+    private const float OutlineReachM = 20f;
+
     private float PlayerGapBehind(DriftCarState state, float arc)
     {
         if (!_configuration.LeadPlayers || _playerArcs.Count == 0)
@@ -3641,15 +3654,28 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 * MathF.Max(_configuration.TandemMinGapMeters, _configuration.TandemGapSeconds * speed);
         }
         float nearest = -1f;
-        foreach (float playerArc in _playerArcs)
+        int nearestIndex = -1;
+        for (int j = 0; j < _playerArcs.Count; j++)
         {
-            float d = WrapAlongLap(arc - playerArc);
+            float d = WrapAlongLap(arc - _playerArcs[j]);
             if (d < 0.5f * _lapLength && (nearest < 0f || d < nearest))
             {
                 nearest = d;
+                nearestIndex = j;
             }
         }
-        return nearest < 0f ? -1f : MathF.Max(0f, nearest - train - CarLengthMeters);
+        if (nearest < 0f)
+        {
+            return -1f;
+        }
+        // close behind: the gap between the two outlines (ChaseInputs.OutlineDistance: the bot's rear or
+        // side, sideways in a slide, to the player's nose or nearest corner); further back, along the line
+        if (train == 0f && nearest < OutlineReachM && state.Heading.HasValue)
+        {
+            var p = _playerPoses[nearestIndex];
+            return MathF.Max(0f, ChaseInputs.OutlineDistance(state.Position.X, state.Position.Z, state.Heading.Value, p.X, p.Z, p.Heading));
+        }
+        return MathF.Max(0f, nearest - train - CarLengthMeters);
     }
 
     // StuckResetSeconds: a bot the policy has (not one the server's AI holds) that has not moved

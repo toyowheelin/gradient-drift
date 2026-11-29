@@ -7,6 +7,10 @@ when releasing.
 
 ## Unreleased
 
+- Gaps measured between car bodies: `LeadPlayers` now measures a player close behind (within 20 m) from
+  the bot's rear or side to the player's nose or nearest corner, slide angle included, instead of along
+  the line less a car length; `AvoidCars` places each outline where the chase gap does (0.15 m behind
+  the car's position).
 - New plugin setting `AvoidCars` (off by default): a bot slows for a car it would run into within
   `AvoidHorizonSeconds` (1.2 s), bots and players alike, moving or stopped, by a velocity-obstacle
   test in the racing line's frame (after ORCA). Only the car behind yields, and a bot's own chase lead
