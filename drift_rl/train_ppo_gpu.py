@@ -50,6 +50,8 @@ TRAIN_KEYS = ['return', 'mean_abs_slip_deg', 'drift_fraction', 'pushout_tick_fra
 # moves it; the exploration noise (BRAKE_INIT_STD) takes it above zero on about one tick in six.
 BRAKE_INIT_BIAS = -0.3
 BRAKE_INIT_STD = 0.3
+# --blind-input: the normalisation a blind input is written out with (its reading divided by this, about 0)
+BLIND_STD = 1e9
 
 
 # --history-frames: the inputs a history frame holds (drift_env.OBS_NAMES): how the car moved and
@@ -360,6 +362,12 @@ def main():
                     help="the discriminator's gradient penalty on the human's pairs (its inputs scaled to the human's "
                          "spread). 10 with unscaled inputs left it unable to tell the cars from the human (combo_all)")
     ap.add_argument('--amp-steps', type=int, default=8, help='discriminator minibatch steps per update')
+    ap.add_argument('--blind-input', action='append', default=[], metavar='NAME',
+                    help='an input (drift_env.OBS_NAMES) the policy never sees: it reads 0 in training, and the policy '
+                         'file carries a normalisation that zeroes it, so the sim and the plugin give it nothing either. '
+                         'cross_track_error/15 is the only input that says where the AI line runs across the course: '
+                         'without it a bot has to place itself from the course edges and walls (a test bot for where a '
+                         'drifter goes on its own, not one for the servers)')
     ap.add_argument('--history-frames', type=int, default=0, metavar='K',
                     help='short-history input (RMA-style, Kumar et al. 2021, https://arxiv.org/abs/2107.04034): the '
                          'policy also reads HISTORY_INPUTS as they were 1 .. K x --history-every ticks ago, so it can '
@@ -444,6 +452,10 @@ def main():
     from policy import MLP, Policy
     from track_files import TRACK
     hist_slots = [de.OBS_NAMES.index(n) for n in HISTORY_INPUTS] if args.history_frames > 0 else []
+    unknown = [n for n in args.blind_input if n not in de.OBS_NAMES]
+    if unknown:
+        sys.exit(f"--blind-input {', '.join(unknown)}: not an input (drift_env.OBS_NAMES)")
+    blind_slots = [de.OBS_NAMES.index(n) for n in args.blind_input]
     IN = de.OBS_SIZE + len(hist_slots) * args.history_frames      # the policy's inputs
     history = TorchHistory(torch, hist_slots, args.history_frames, args.history_every,
                            de.OBS_NAMES.index('first_tick')) if hist_slots else None
@@ -1161,8 +1173,11 @@ def main():
             keep = res_mask.cpu().numpy().astype(np.float64)
             r.W[-1] = r.W[-1] * keep[:, None]
             r.b[-1] = r.b[-1] * keep
-        return Policy(m, obs_mean.cpu().numpy().copy(), obs_var.sqrt().cpu().numpy() + 1e-8,
-                      dict(meta, trained_ticks=steps_done), r, gate_slot, 0.5)
+        mean_out, std_out = obs_mean.cpu().numpy().copy(), obs_var.sqrt().cpu().numpy() + 1e-8
+        mean_out[blind_slots], std_out[blind_slots] = 0.0, BLIND_STD      # a blind input reads ~0 wherever it runs
+        return Policy(m, mean_out, std_out, dict(meta, trained_ticks=steps_done, **({'blind_inputs': args.blind_input}
+                                                                                    if args.blind_input else {})),
+                      r, gate_slot, 0.5)
 
     def refresh_self_ghosts():
         """--self-ghosts: re-record this run's share of each track's leads with the current policy and
@@ -1230,6 +1245,8 @@ def main():
     N, T = n_envs, (args.rollout or (32 if sim == 'gpu' else 64))
     f32 = torch.float32
     obs_buf = torch.zeros((T, N, IN), dtype=f32, device=dev)
+    seen = torch.ones(IN, dtype=f64, device=dev)
+    seen[blind_slots] = 0.0
     act_buf = torch.zeros((T, N, de.ACT_SIZE), dtype=f32, device=dev)
     lead_buf = torch.zeros((T, N), dtype=f32, device=dev)
     teach_buf = torch.zeros((T, N, de.ACT_SIZE), dtype=f32, device=dev) if teacher else None
@@ -1264,7 +1281,7 @@ def main():
     LOG_2PI = float(np.log(2.0 * np.pi))
 
     def norm_obs(o):
-        return torch.clamp((o - obs_mean) / (obs_var.sqrt() + 1e-8), -10.0, 10.0).to(f32)
+        return (torch.clamp((o - obs_mean) / (obs_var.sqrt() + 1e-8), -10.0, 10.0) * seen).to(f32)
 
     def logp_of(a, mu, ls):
         return (-0.5 * ((a - mu) / ls.exp()) ** 2 - ls - 0.5 * LOG_2PI).sum(dim=1)
@@ -1565,6 +1582,7 @@ def main():
                         sd = (obs_var.sqrt() + 1e-8).to(f32)
                         raw = b_obs[idx] * sd + obs_mean.to(f32)
                         xm = torch.clamp((raw[:, mirror_perm.to(dev)] * mirror_sign.to(dev) - obs_mean.to(f32)) / sd, -10.0, 10.0)
+                        xm = xm * seen.to(f32)
                         # on the actions as applied (clipped): outputs past the clip are the same action
                         mir = ((torch.clamp(actor(xm, b_lead[idx]), -1.0, 1.0)
                                 - torch.clamp(mu, -1.0, 1.0) * mirror_act.to(dev)) ** 2).sum(dim=1).mean()

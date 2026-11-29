@@ -30,15 +30,18 @@ RENAMED_SETTINGS = {}
 # the files the plugin reads from the server's folder for its track (drift_rl/setup_track.py makes them)
 TRACK_FILES = ['{track}_triangles.csv.gz', '{track}_collision.csv.gz', '{track}_road_mesh.csv',
                '{track}_course_edges.csv', '{track}_pace_reference.csv', '{track}_collision_grip.csv.gz',
-               '{track}_course_zones.csv']
+               '{track}_course_zones.csv', '{track}_zone_edges.csv']
 # the road mesh is optional; the course edges are needed by a policy that reads the room to them,
 # the pace reference by one that reads its pace error, the surface grip by one with SurfaceGrip
 # (track data made before it had none: it is made again only for such a policy)
 OPTIONAL_TRACK_FILES = ('_road_mesh.csv', '_course_edges.csv', '_pace_reference.csv', '_collision_grip.csv.gz',
-                        '_course_zones.csv')
-# the drift zones are only painted for players (ShowZones): copied when the track files have them (and
-# again when the zone editor changes them), never a reason to make the track's data or check it
-PAINT_ONLY_TRACK_FILES = ('_course_zones.csv',)
+                        '_course_zones.csv', '_zone_edges.csv')
+# the drift zones are only painted for players (ShowZones) and scored: copied when the track files have
+# them (and again when the zone editor changes them), never a reason to make the track's data or check it
+PAINT_ONLY_TRACK_FILES = ('_course_zones.csv', '_zone_edges.csv')
+# the zones' edges from where players drift (drift_rl/player_lines.py, build_zones.zone_edges): there
+# only for a track whose data was made with players' recordings, so not expected from a build
+FROM_RECORDINGS_TRACK_FILES = ('_zone_edges.csv',)
 
 # AiParams the bots need (the six-bot test): AssettoServer spawns AI only for a player
 # within MaxPlayerDistanceToAiSplineMeters of the AI line who has not been idle for
@@ -363,7 +366,8 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
                                 f"{os.path.join(home, server.track)}: its geometry, road mesh, AI line (checked, and "
                                 "rebuilt down the middle of the road if it needs it), course and zones; a few minutes",
                                 op=('track_data', t.folder, server.layout or '', home, server.track, rel_ai)))
-        to_make += [m for m in missing if m.endswith(PAINT_ONLY_TRACK_FILES)]     # made along with the rest
+        to_make += [m for m in missing if m.endswith(PAINT_ONLY_TRACK_FILES)       # made along with the rest
+                    and not m.endswith(FROM_RECORDINGS_TRACK_FILES)]
         for name in to_make:
             p.changes.append(Change(name, "copy the track's data for the plugin (made above)",
                                     op=('copy', os.path.join(home, server.track, name), name)))

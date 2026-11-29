@@ -10,6 +10,10 @@ points keep their ids, so the zones and the course edges still fit them; the edg
 are worked out again for the moved line, and the pace reference made for the old line is set
 aside (training and setup make a new one from the moved line's shape).
 
+Where build_zones.py wrote <track>_zone_edges.csv (the course edges brought in to where players
+drift), the line goes INSIDE_M in from those and keeps MIN_SIDE_M off the course edges; that file's
+side widths are worked out again for the moved line too.
+
 Files changed in <tracks>/<track>/: <track>_fast_lane.ai and <track>_course_edges.csv (the
 originals are kept beside them as .before_zone_line, and a later run always starts from those, so
 running it again with another depth replaces the move rather than adding to it), and
@@ -43,6 +47,16 @@ MAX_SLOPE = 0.2           # the line moves sideways at most 0.2 m per metre alon
 NEW_BEND_M = 80.0         # the moved line may not add a bend tighter than this that the racing line does
                           # not have (turning the other way, or on a straight): eased out where it does
 MIN_SIDE_M = 3.0          # and keeps at least this much road between itself and either edge
+# Where the racing line turns (radius under TURN_RADIUS_M) the moved line keeps to its bend: no more
+# than BEND_TIGHT x (1 + d / R) as tightly (d its offset from the racing line, R the racing line's
+# radius: a line placed further out on a corner may bend more, as a parallel line must), no less than
+# BEND_LOOSE x as tightly, and the same way round; eased out where it does not, like the new bends.
+# An edge that bulges out and back for a few points (Klutch Kickers' hairpin exit onto the drag strip
+# and start grid) carried the line out and back with it, so it straightened at the zone's end while
+# the racing line still turned there, and the bots came out of their drift and started it again.
+TURN_RADIUS_M = 150.0
+BEND_TIGHT = 1.5
+BEND_LOOSE = 0.6
 
 
 def _layout(raw):
@@ -102,11 +116,30 @@ def new_bends(xz, moved, new_bend_m=NEW_BEND_M):
     return (np.abs(k1) > 1 / new_bend_m) & ((np.sign(k0) != np.sign(k1)) | (np.abs(k0) < 1 / 300))
 
 
+def off_bends(xz, moved, tight=BEND_TIGHT, loose=BEND_LOOSE, turn_radius_m=TURN_RADIUS_M):
+    """Points where the racing line turns (radius under turn_radius_m) and the moved line bends more
+    than tight x (1 + d / R) as tightly (d its offset there, R the racing line's radius), less than
+    loose x as tightly, or the other way round."""
+    k0, k1 = curvature(xz), curvature(moved)
+    turning = np.abs(k0) > 1 / turn_radius_m
+    limit = tight * (1 + np.linalg.norm(moved - xz, axis=1) * np.abs(k0))
+    too_tight = np.abs(k1) > limit * np.abs(k0)
+    too_loose = np.abs(k1) < loose * np.abs(k0)
+    return turning & (too_tight | too_loose | (np.sign(k0) != np.sign(k1)))
+
+
 def move_line(xz, edges, zones, inside_m=INSIDE_M, ramp=RAMP_POINTS, smooth=SMOOTH_POINTS, max_slope=MAX_SLOPE,
-              new_bend_m=NEW_BEND_M, min_side_m=MIN_SIDE_M):
-    """The AI line's (x, z) moved into the zones: (n, 2)."""
+              new_bend_m=NEW_BEND_M, min_side_m=MIN_SIDE_M, bend_tight=BEND_TIGHT, bend_loose=BEND_LOOSE,
+              zone_edges=None):
+    """The AI line's (x, z) moved into the zones: (n, 2). zone_edges: the zones' edges where they are
+    not the course edges (build_zones.zone_edges, from where players drift): the line goes inside_m in
+    from those, and keeps min_side_m off the course edges."""
     n = len(xz)
     min_side_m = min(min_side_m, inside_m)          # --inside nearer than MIN_SIDE_M still means it
+    road_pos = edges[['PositiveEdgeX', 'PositiveEdgeZ']].to_numpy(dtype=np.float64)
+    road_neg = edges[['NegativeEdgeX', 'NegativeEdgeZ']].to_numpy(dtype=np.float64)
+    if zone_edges is not None and len(zone_edges) == n:
+        edges = zone_edges
     pos = edges[['PositiveEdgeX', 'PositiveEdgeZ']].to_numpy(dtype=np.float64)
     neg = edges[['NegativeEdgeX', 'NegativeEdgeZ']].to_numpy(dtype=np.float64)
     off = np.zeros((n, 2))
@@ -157,7 +190,7 @@ def move_line(xz, edges, zones, inside_m=INSIDE_M, ramp=RAMP_POINTS, smooth=SMOO
         for t in np.linspace(1, 0, 21):
             out = xz + off * scale[:, None]
             out_ok[:] = True
-            for e, other in ((pos, neg), (neg, pos)):
+            for e, other in ((road_pos, road_neg), (road_neg, road_pos)):
                 width = np.linalg.norm(other - e, axis=1)
                 want = np.minimum(np.minimum(min_side_m, width / 2), np.linalg.norm(xz - e, axis=1))
                 out_ok &= np.linalg.norm(out - e, axis=1) >= want - 1e-6
@@ -166,12 +199,15 @@ def move_line(xz, edges, zones, inside_m=INSIDE_M, ramp=RAMP_POINTS, smooth=SMOO
             scale[~out_ok] = t
         return off * scale[:, None]
 
-    def ease_new_bends(off, rounds):
+    def ease_new_bends(off, rounds, bends=True):
         # bends the racing line does not have (on Spirit Peaks, where the zones are far from it, the
         # line swung across the road between zones and wobbled through long corners, and the bots
-        # fell out of their drifts there): smooth the move more, only around them
+        # fell out of their drifts there), and bends far from the racing line's own where it turns
+        # (off_bends): smooth the move more, only around them
         for _ in range(rounds):
-            bad = new_bends(xz, xz + off, new_bend_m)
+            bad = new_bends(xz, xz + off, new_bend_m) if new_bend_m > 0 else np.zeros(n, bool)
+            if bends and bend_tight > 0:
+                bad |= off_bends(xz, xz + off, bend_tight, bend_loose)
             if not bad.any():
                 return off, True
             near = np.convolve(np.r_[bad[-8:], bad, bad[:8]].astype(float), np.ones(17), 'valid') > 0
@@ -183,13 +219,17 @@ def move_line(xz, edges, zones, inside_m=INSIDE_M, ramp=RAMP_POINTS, smooth=SMOO
     for _ in range(30):
         if min_side_m > 0:
             off = keep_off_edges(off)
-        if new_bend_m <= 0:
+        if new_bend_m <= 0 and bend_tight <= 0:
             break
         off, clean = ease_new_bends(off, 20)
         if clean and (min_side_m <= 0 or np.array_equal(keep_off_edges(off), off)):
             break
     if new_bend_m > 0:
-        off, _ = ease_new_bends(off, 500)       # no new bends wins over the last few cm from an edge
+        # no new bends wins over the last few cm from an edge; keeping to the racing line's bend does
+        # not (on Spirit Peaks it put the line 0.4 m from a wall), so the edges get the last word on it
+        off, _ = ease_new_bends(off, 500, bends=False)
+    if bend_tight > 0 and min_side_m > 0:
+        off = keep_off_edges(off)
     return xz + off
 
 
@@ -229,6 +269,7 @@ def main(argv=None):
     line = tf.path(args.tracks, 'fast_lane', args.track)
     edges_path = tf.path(args.tracks, 'course_edges', args.track)
     zones_path = tf.path(args.tracks, 'course_zones', args.track)
+    zone_edges_path = tf.path(args.tracks, 'zone_edges', args.track)
     pace = tf.pace_reference_path(args.tracks, args.track)
     for p in (line, edges_path) + (() if args.undo else (zones_path,)):
         if not os.path.exists(p) and not os.path.exists(p + BACKUP):
@@ -240,6 +281,11 @@ def main(argv=None):
             if os.path.islink(p):
                 os.remove(p)
             os.replace(p + BACKUP, p)
+        if os.path.exists(zone_edges_path):
+            ze = pd.read_csv(zone_edges_path)
+            xyz = read_line(open(line, 'rb').read())
+            if len(ze) == len(xyz):
+                write_file(zone_edges_path, side_widths(xyz[:, [0, 2]], ze).to_csv(index=False).encode())
         if os.path.exists(pace):
             os.replace(pace, pace + '.zone_line')
         print(f'{args.track}: original AI line and course edges back; the pace reference is made again from it')
@@ -255,13 +301,19 @@ def main(argv=None):
     zones = pd.read_csv(zones_path)
     if len(edges) != len(xyz):
         sys.exit(f'{edges_path} has {len(edges)} points, the line {len(xyz)}: build the course for this line first')
-    moved = move_line(xyz[:, [0, 2]], edges, zones, args.inside, args.ramp)
+    zone_edges = pd.read_csv(zone_edges_path) if os.path.exists(zone_edges_path) else None
+    if zone_edges is not None and len(zone_edges) != len(xyz):
+        print(f'{os.path.basename(zone_edges_path)} is not on this line\'s points: the zones\' edges are the course edges')
+        zone_edges = None
+    moved = move_line(xyz[:, [0, 2]], edges, zones, args.inside, args.ramp, zone_edges=zone_edges)
     shift = np.linalg.norm(moved - xyz[:, [0, 2]], axis=1)
     new = xyz.copy()
     new[:, 0], new[:, 2] = moved[:, 0], moved[:, 1]
     write_file(line, write_line(raw, new))
     widths = side_widths(moved, edges)
     write_file(edges_path, widths.to_csv(index=False).encode())
+    if zone_edges is not None:
+        write_file(zone_edges_path, side_widths(moved, zone_edges).to_csv(index=False).encode())
     if os.path.exists(pace):
         os.replace(pace, pace + BACKUP)
     moved_pts = shift > 0.05

@@ -162,7 +162,8 @@ def zone_case(out):
     """A generated course (one with outside zones and touch-and-go areas) in out/zones/: its course
     edges, zones and AI line heights, and the painted shapes Python makes of them. The edges get
     spikes like an open corner's run-off (and a one-point dip) inside the zones, which both sides
-    take out the same way before painting."""
+    take out the same way before painting, and one zone has a zone edge (from players' drifting) that
+    both paint and judge it on."""
     sys.path.insert(0, os.path.join(ROOT, 'setup'))
     import generate_track as gt
     import line_tools as lt
@@ -186,9 +187,23 @@ def zone_case(out):
             edges.loc[i, [f'{side}EdgeX', f'{side}EdgeZ']] = e + out_dir * change
             edges.loc[i, f'{side}SideM'] += change
     edges.to_csv(edges_path, index=False, float_format='%.3f')
+    # zone edges (build_zones.zone_edges, from where players drift): the second zone's edge brought in
+    # up to 1.5 m over its middle, which both sides paint and judge on instead of the course edge
+    zone_edges = edges.copy()
+    z = placed[1]
+    side = 'Positive' if z['side'] > 0 else 'Negative'
+    other = 'Negative' if z['side'] > 0 else 'Positive'
+    pts = np.asarray(z['points'])
+    for k, i in enumerate(pts):
+        cut = 1.5 * np.sin(np.pi * (k + 0.5) / len(pts))
+        e = zone_edges.loc[i, [f'{side}EdgeX', f'{side}EdgeZ']].to_numpy(float)
+        o = zone_edges.loc[i, [f'{other}EdgeX', f'{other}EdgeZ']].to_numpy(float)
+        zone_edges.loc[i, [f'{side}EdgeX', f'{side}EdgeZ']] = e + (o - e) / np.linalg.norm(o - e) * cut
+        zone_edges.loc[i, f'{side}SideM'] -= cut
+    zone_edges.to_csv(tf.path(tracks, 'zone_edges', name), index=False, float_format='%.3f')
     folder = os.path.join(out, 'zones')
     os.makedirs(folder, exist_ok=True)
-    for kind in ('course_edges', 'course_zones'):
+    for kind in ('course_edges', 'course_zones', 'zone_edges'):
         shutil.copyfile(tf.path(tracks, kind, name), os.path.join(folder, tf.name(kind, name)))
     line, _ = lt.read_line(tf.path(tracks, 'fast_lane', name))
     course, zones, _ = Z.load(tracks, name)

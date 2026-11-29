@@ -19,6 +19,11 @@ own folder, tracks/<track>/ (track_files.py), all named after the track folder:
 4. <track>_course_edges.csv and _course_markers.csv (build_course.py), <track>_course_zones.csv
    (build_zones.py), then the drift line: the AI line moved into the zones (zone_line.py; the line
    and edges as built kept as .before_zone_line). --drift-line off keeps the line as it is.
+   With players' recordings of the track (AI Car Monitor CSVs, or the plugin's RecordPlayers files
+   turned into those by tools/players_to_monitor.py) in tracks/<track>/recordings/ or given with
+   --recordings, first <track>_player_drift.csv, where players drift across the course
+   (player_lines.py), and from it <track>_zone_edges.csv: the zones' edges brought in to near where
+   players drift, which the zones are painted and scored on and the drift line is moved to.
 5. <track>_triangles.csv.gz, what the sensors see: the walls the game collides with and the
    course's markers (sensor_view.py)
 
@@ -110,6 +115,8 @@ def main(argv=None):
     ap.add_argument('--drift-line', choices=['on', 'off'], default='on',
                     help="move the AI line into the drift zones (zone_line.py), so the bots drive through them")
     ap.add_argument('--drift-line-inside', type=float, default=None, help='metres inside the zone edge (zone_line.py default)')
+    ap.add_argument('--recordings', nargs='+', default=None,
+                    help="players' recordings of the track (files or folders; default: tracks/<track>/recordings/ if there)")
     ap.add_argument('--for-setup', action='store_true', help=argparse.SUPPRESS)   # setup copies the line itself and checks
     args = ap.parse_args(argv)
     track = os.path.normpath(args.track_folder)
@@ -187,6 +194,11 @@ def main(argv=None):
 
     print('4. course and zones')
     run('build_course', ['--tracks', data, '--track', name])
+    recordings = args.recordings
+    if recordings is None and os.path.isdir(os.path.join(tf.folder(data, name), 'recordings')):
+        recordings = [os.path.join(tf.folder(data, name), 'recordings')]
+    if recordings:
+        run('player_lines', ['--tracks', data, '--track', name] + recordings)
     run('build_zones', ['--tracks', data, '--track', name])
     # the drift line: the bots follow the AI line, so it is moved into the zones just built (their
     # point ids are the line's, so they and the edges still fit it); the line and edges as built are
@@ -214,7 +226,7 @@ def main(argv=None):
     if args.server:
         print(f'7. into the server at {args.server}')
         kinds = ['triangles', 'collision', 'road_mesh', 'course_edges']
-        for kind in ('pace_reference', 'collision_grip'):
+        for kind in ('pace_reference', 'collision_grip', 'zone_edges'):
             if os.path.exists(tf.path(data, kind, name)):
                 kinds.append(kind)
         for kind in kinds:

@@ -7,6 +7,20 @@ when releasing.
 
 ## Unreleased
 
+- Zones from players' drifting: give the track tools players' recordings of a track (AI Car Monitor
+  CSVs, or the plugin's RecordPlayers files through `tools/players_to_monitor.py`) in
+  `tracks/<track>/recordings/` or with `setup_track.py --recordings`, and `player_lines.py` works out
+  how far out players drift along the course. `build_zones.py` then brings the zones' edges in to 1 m
+  past the outer 5% of it, where at least 3 drivers were recorded (`<track>_zone_edges.csv`): a corner
+  opening onto paving nobody drives no longer bulges the painted zone and the drift line out and back.
+  The plugin paints and scores zones on that file when it is there, the drift line is moved to it, and
+  setup copies it. The course edges the bots' sensors read are unchanged; tracks without recordings
+  are as before.
+- Drift line: where the racing line turns, the line moved into the zones now keeps close to its
+  bend (no more than 1.5 x as tight, allowing for how far out it sits, and no less than 0.6 x).
+  An edge that bulged out and back for a few points (a hairpin exit onto open paving) carried the
+  line out and back, so it went straight at the zone's end while the corner still turned and bots
+  came out of their drift there. Rebuild a track's drift line (setup_track) to pick it up.
 - New plugin setting `AvoidCars` (off by default): a bot slows for a car it would run into within
   `AvoidHorizonSeconds` (1.2 s), bots and players alike, moving or stopped, by a velocity-obstacle
   test in the racing line's frame (after ORCA). Only the car behind yields, and a bot's own chase lead

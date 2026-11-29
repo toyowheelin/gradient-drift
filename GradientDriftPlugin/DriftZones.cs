@@ -11,7 +11,9 @@ namespace GradientDriftPlugin;
 // touch-and-go area). The zones are the ones the trainer pays the bots to fill: <track>_course_zones.csv
 // (drift_rl/build_zones.py, or setup's zone editor) on <track>_course_edges.csv's points, which are
 // the AI line's, so each point's height is the AI line's there. Spikes in the edges (open run-off
-// where nothing marks the course) are taken out first, as build_zones does.
+// where nothing marks the course) are taken out first, as build_zones does. Where setup was given
+// players' recordings of the track, <track>_zone_edges.csv (build_zones.zone_edges: the course edges
+// brought in to near where players drift) is there too, and the zones are drawn and judged on it instead.
 //
 // The plugin sends players a CSP online script (AssettoServer's CSPServerScriptProvider) that
 // paints them with CSP's ac.TrackPaint, which lays the lines on the track's surface. Players
@@ -20,6 +22,7 @@ namespace GradientDriftPlugin;
 public static class DriftZones
 {
     public const string FileSuffix = "_course_zones.csv";
+    public const string ZoneEdgesFileSuffix = "_zone_edges.csv";
     public const float DepthM = 3f;          // build_zones.ZONE_DEPTH_M: the box, measured in from the edge
     public const float StripeSlantM = 2.1f;  // a stripe ends this far along the inner side from where it starts
     public const float StripeMarginM = 0.6f; // no stripe closer than this to either end bar
@@ -48,6 +51,11 @@ public static class DriftZones
     {
         string zonesFile = trackName + FileSuffix;
         string edgesFile = trackName + CourseEdges.FileSuffix;
+        string zoneEdgesFile = trackName + ZoneEdgesFileSuffix;
+        if (PluginData.Exists(zoneEdgesFile))
+        {
+            edgesFile = zoneEdgesFile;
+        }
         if (!PluginData.Exists(zonesFile) || !PluginData.Exists(edgesFile))
         {
             VerboseLog.Information("GradientDrift: {What} - {Zones} or {Edges} is not there (setup writes them with the track's other files)",
@@ -59,6 +67,14 @@ public static class DriftZones
             List<string[]> edges = ReadTable(edgesFile, "PointId", "PositiveEdgeX", "PositiveEdgeZ", "NegativeEdgeX", "NegativeEdgeZ",
                 "PositiveSideM", "NegativeSideM");
             List<string[]> zones = ReadTable(zonesFile, "Kind", "Side", "FirstPointId", "LastPointId");
+            if (edges.Count != points.Length && edgesFile == zoneEdgesFile && PluginData.Exists(trackName + CourseEdges.FileSuffix))
+            {
+                Log.Warning("GradientDrift: {Edges} has {Rows} points, the AI line {Points}: zones drawn on the course edges",
+                    PluginData.Describe(edgesFile), edges.Count, points.Length);
+                edgesFile = trackName + CourseEdges.FileSuffix;
+                edges = ReadTable(edgesFile, "PointId", "PositiveEdgeX", "PositiveEdgeZ", "NegativeEdgeX", "NegativeEdgeZ",
+                    "PositiveSideM", "NegativeSideM");
+            }
             if (edges.Count != points.Length)
             {
                 Log.Warning("GradientDrift: {What} - {Edges} has {Rows} points, the AI line {Points}",

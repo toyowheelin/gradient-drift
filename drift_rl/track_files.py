@@ -41,8 +41,12 @@ PACE_REFERENCE = 'pace_reference.csv'
 # build_course.py, to end the course's edge where road-keyed ground is drawn as sand or grass.
 # Painted lines drawn as their own meshes (tools/track_triangles.py): read only by build_course.py, to
 # put the course's edge on white lines painted along the track's sides.
+# Where players drift across the course (player_lines.py, from their recordings), and the zone edges
+# build_zones.py makes from it: the course edges brought in to near where players drift, for the zones'
+# paint and scoring and the drift line (the sensors still read the course edges).
 OPTIONAL = {'pace_reference': PACE_REFERENCE, 'visual': 'visual.csv.gz', 'collision_grip': 'collision_grip.csv.gz',
-            'collision_material': 'collision_material.csv.gz', 'paint_lines': 'paint_lines.csv.gz'}
+            'collision_material': 'collision_material.csv.gz', 'paint_lines': 'paint_lines.csv.gz',
+            'player_drift': 'player_drift.csv', 'zone_edges': 'zone_edges.csv'}
 
 
 def name(kind, track=TRACK):

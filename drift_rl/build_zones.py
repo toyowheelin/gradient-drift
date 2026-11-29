@@ -36,6 +36,7 @@ that was built again with other point ids.
 import argparse
 import os
 import sys
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -110,6 +111,78 @@ def smooth_edges(edges):
     out.loc[ok, ['PositiveEdgeX', 'PositiveEdgeZ']] = pos_new[ok]
     out.loc[ok, ['NegativeEdgeX', 'NegativeEdgeZ']] = neg_new[ok]
     return out
+
+
+# Where players' recordings say how far out they drift (player_lines.py: <track>_player_drift.csv),
+# the zones' edge is the course edge brought in to PLAYER_MARGIN_M past the outer 5% of their drifting:
+# a corner that opens onto paving nobody drives (Klutch Kickers' hairpin exit onto the drag strip and
+# start grid) bulges the course edge metres out, and the zone painted along it and the drift line
+# followed the bulge out and back. Never nearer the AI line than PLAYER_MIN_SIDE_M, and never out past
+# the course edge. The cut is held to its running median over PLAYER_MEDIAN_POINTS (one point's few
+# samples are not the course; a point counts where half of those round it were recorded), eased in and out at PLAYER_SLOPE per metre and smoothed over
+# SMOOTH_POINTS. Points without enough recorded drifting keep the course edge. Written as
+# <track>_zone_edges.csv (the course edges' columns): the plugin paints and scores zones on it and
+# zone_line.py moves the drift line to it; the course edges (what the bots' sensors read) stay.
+PLAYER_MARGIN_M = 1.0
+PLAYER_MIN_SIDE_M = ZONE_DEPTH_M
+PLAYER_MEDIAN_POINTS = 7
+PLAYER_SLOPE = 0.25
+MIN_CUT_M = 0.05                # a zone edge file is written only if some point comes in more than this
+
+
+def _running(a, half, fn):
+    n = len(a)
+    half = min(half, (n - 1) // 2)
+    if half < 1:
+        return a.copy()
+    idx = (np.arange(n)[:, None] + np.arange(-half, half + 1)[None, :]) % n
+    return fn(a[idx], axis=1)
+
+
+def zone_edges(edges, drift):
+    """The zones' edges: the (smoothed) course edges brought in to where players drift (drift: the
+    player_lines table on the same points, or None). Returns (table, metres cut per point (n, 2):
+    positive, negative side)."""
+    edges = smooth_edges(edges)
+    n = len(edges)
+    cut = np.zeros((n, 2))
+    if drift is None or len(drift) != n:
+        return edges, cut
+    pos = edges[['PositiveEdgeX', 'PositiveEdgeZ']].to_numpy(float)
+    neg = edges[['NegativeEdgeX', 'NegativeEdgeZ']].to_numpy(float)
+    p_m, n_m = edges.PositiveSideM.to_numpy(float), edges.NegativeSideM.to_numpy(float)
+    across = pos - neg
+    width = np.linalg.norm(across, axis=1)
+    unit = across / np.maximum(width, 1e-6)[:, None]
+    line = pos - across * (p_m / np.maximum(p_m + n_m, 1e-6))[:, None]
+    step = np.linalg.norm(np.roll(line, -1, 0) - line, axis=1)
+    for k, (side, have) in enumerate(((1.0, p_m), (-1.0, n_m))):
+        name = 'Positive' if side > 0 else 'Negative'
+        reach_xz = drift[[name + 'X', name + 'Z']].to_numpy(float)
+        reach = side * ((reach_xz - line) * unit).sum(axis=1)               # metres out from the line
+        want = np.maximum(reach + PLAYER_MARGIN_M, PLAYER_MIN_SIDE_M)
+        c = np.where(np.isfinite(reach), np.maximum(have - want, 0.0), np.nan)
+        # the median of the known points round each point, where at least half of them are known
+        known = _running(np.isfinite(c).astype(float), PLAYER_MEDIAN_POINTS // 2, np.mean) >= 0.5
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)          # windows with nothing known
+            c = np.where(known, _running(c, PLAYER_MEDIAN_POINTS // 2, np.nanmedian), 0.0)
+        c = np.nan_to_num(c)
+        for _ in range(3):                  # eased in and out (a closed loop: three passes settle it)
+            for i in range(n):
+                c[i] = min(c[i], c[i - 1] + PLAYER_SLOPE * step[i - 1])
+            for i in range(n - 1, -1, -1):
+                c[i] = min(c[i], c[(i + 1) % n] + PLAYER_SLOPE * step[i])
+        c = _running(c, SMOOTH_POINTS // 2, np.mean)
+        cut[:, k] = np.clip(c, 0.0, np.maximum(have - PLAYER_MIN_SIDE_M, 0.0))
+    if not (cut > MIN_CUT_M).any():
+        return edges, np.zeros((n, 2))
+    out = edges.copy()
+    new_p, new_n = p_m - cut[:, 0], n_m - cut[:, 1]
+    out['PositiveSideM'], out['NegativeSideM'] = new_p.round(3), new_n.round(3)
+    out[['PositiveEdgeX', 'PositiveEdgeZ']] = (line + unit * new_p[:, None]).round(3)
+    out[['NegativeEdgeX', 'NegativeEdgeZ']] = (line - unit * new_n[:, None]).round(3)
+    return out, cut
 
 
 def find_corners(mid):
@@ -350,6 +423,32 @@ def score(path, edges, zones):
     return rows
 
 
+def write_zone_edges(data, track, edges):
+    """<track>_zone_edges.csv from the course edges and the players' drifting (player_lines.py), or no
+    such file where there is none or it changes nothing (an older one is taken away: it would not fit a
+    course built again)."""
+    import player_lines
+    path = tf.path(data, 'zone_edges', track)
+    drift = player_lines.read(data, track, len(edges))
+    table, cut = zone_edges(edges, drift)
+    if os.path.islink(path) or os.path.exists(path):
+        os.remove(path)
+    if drift is None:
+        return None
+    if not (cut > MIN_CUT_M).any():
+        print('players drift out to the course edges everywhere they were recorded: no zone edges written')
+        return None
+    table.to_csv(path, index=False)
+    known = np.isfinite(drift.PositiveX.to_numpy(float))
+    for k, name in enumerate(('left (positive)', 'right (negative)')):
+        c = cut[:, k] > MIN_CUT_M
+        if c.any():
+            print(f'zone edge {name}: brought in at {c.sum()} points, most {cut[:, k].max():.1f} m '
+                  f'(players recorded at {known.sum()} of {len(edges)} points)')
+    print(f'written: {path}')
+    return path
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     tf.tracks_arg(ap)
@@ -362,6 +461,7 @@ def main(argv=None):
     track = args.track or tf.TRACK
     edges = smooth_edges(pd.read_csv(tf.path(data, 'course_edges', track)))
     out = tf.writable_path(data, 'course_zones', track)
+    write_zone_edges(data, track, edges)
     zones, edited = read_zones(out, edges) if os.path.exists(out) else ([], False)
     if edited and not args.replace:
         write_zones(out, zones, edges, source='edited')      # ends follow a course built again
