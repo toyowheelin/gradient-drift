@@ -200,6 +200,10 @@ public class GradientDriftConfiguration
     // player; 0 = no limit). It also stops, with a line in the log, if writing it fails.
     public float TelemetryMaxFileMegabytes { get; set; } = 500f;
 
+    // No telemetry rows while no player is on (an empty server logged ~2 GB a night of bots alone).
+    // Off: log every tick, players or not (for overnight bot diagnosis).
+    public bool TelemetrySkipEmptyServer { get; set; } = true;
+
     // Adds the network's inputs to every row (about 330 bytes). Both tools need them.
     public bool LogLearnedPolicyObservations { get; set; } = true;
 
