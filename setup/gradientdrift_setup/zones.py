@@ -153,9 +153,17 @@ def has_course(tracks, track):
 
 
 def load_course(tracks, track):
+    """The course as zones are painted and scored on it: its edges are the zone edges where build_zones
+    made them from players' drifting (<track>_zone_edges.csv), as the plugin's are; zones are still
+    placed, and their ends kept, on the course edges (the table)."""
     import pandas as pd
     edges = pd.read_csv(tf.path(tracks, 'course_edges', track))
     pos, neg = bz.edge_arrays(edges)
+    zone_edges = tf.path(tracks, 'zone_edges', track)
+    if os.path.exists(zone_edges):
+        z = pd.read_csv(zone_edges)
+        if len(z) == len(edges):
+            pos, neg = bz.edge_arrays(z)
     return Course(track=track, pos=pos, neg=neg, edges=edges)
 
 
