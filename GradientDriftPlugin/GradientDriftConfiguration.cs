@@ -495,6 +495,11 @@ public class GradientDriftConfiguration
     public float MaxLateralDynamicsSubStepSeconds { get; set; } = 0.05f;
     public float MaxRealDtSeconds { get; set; } = 0.2f;
 
+    // A server tick longer than 1.5 of the server's own tick (AssettoServer sleeps 500 ms per round
+    // while nobody is connected) is stepped in full, in steps of about one server tick, up to this
+    // many seconds; a longer one counts as this long. 0 = off: one step of at most MaxRealDtSeconds.
+    public float PolicyCatchUpSeconds { get; set; } = 1.0f;
+
     // ---- The racing line --------------------------------------------------------------------
 
     // Bounds how fast the line's direction at the car may change from one tick to the next
