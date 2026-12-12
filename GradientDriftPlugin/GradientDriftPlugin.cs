@@ -1012,7 +1012,37 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         }
         try
         {
-            UpdateCars();
+            long nowMs = _sessionManager.ServerTimeMilliseconds;
+            float stepS = 1f / _tickRateHz;
+            if (_lastUpdateTimeMs < 0)
+            {
+                UpdateCars(nowMs, stepS);
+            }
+            else
+            {
+                // With nobody connected AssettoServer's main loop sleeps 500 ms between rounds, so
+                // ticks come at ~2 Hz. The policy is trained on 48 - 65 ms steps; one 200 ms step
+                // spins it at slow corners. A long tick is stepped in full in steps of about one
+                // server tick (up to PolicyCatchUpSeconds), so the bots drive as trained whether or
+                // not anyone is on.
+                float elapsedS = Math.Max(0f, (nowMs - _lastUpdateTimeMs) / 1000f);
+                float catchUpS = _configuration.PolicyCatchUpSeconds;
+                if (catchUpS > 0f && elapsedS > 1.5f * stepS)
+                {
+                    elapsedS = Math.Min(elapsedS, catchUpS);
+                    int steps = Math.Max(1, (int)MathF.Ceiling(elapsedS / stepS));
+                    float dt = elapsedS / steps;
+                    for (int k = steps - 1; k >= 0; k--)
+                    {
+                        UpdateCars(nowMs - (long)(k * dt * 1000f), dt);
+                    }
+                }
+                else
+                {
+                    UpdateCars(nowMs, Math.Min(elapsedS, _configuration.MaxRealDtSeconds));
+                }
+            }
+            _lastUpdateTimeMs = nowMs;
             _botNames?.Update();
             _failedUpdates = 0;
         }
@@ -1033,7 +1063,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         }
     }
 
-    private void UpdateCars()
+    // One step of every bot, dt seconds long, ending at server time nowMs.
+    private void UpdateCars(long nowMs, float dt)
     {
         DriftPolicy? policy = _policy;
         TriangleGrid? collision = _collisionGrid;
@@ -1048,11 +1079,6 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         _tickCounter++;
         long tickStart = PluginTiming.Now();
 
-        long nowMs = _sessionManager.ServerTimeMilliseconds;
-        float dt = _lastUpdateTimeMs < 0
-            ? 1f / _tickRateHz
-            : Math.Clamp((nowMs - _lastUpdateTimeMs) / 1000f, 0f, _configuration.MaxRealDtSeconds);
-        _lastUpdateTimeMs = nowMs;
         _pluginClockS += dt;
 
         HumanCarSample human = SampleHumanCar();
