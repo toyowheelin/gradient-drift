@@ -6,6 +6,8 @@ rotation, and how much they leave the course or lean on the walls.
         --track spiritpeaksraceway --track driftplayground_2021 \\
         --human spiritpeaksraceway_telemetria_<date>_<time>.csv --pace-reference runs/gen3/policy.json
 
+A policy can carry style dials: runs/styles5/policy_final.json@0.5,0,0,1 (angle,swing,commit,smooth).
+
 Each policy drives what the server would have it drive: long runs nothing resets (server_run_configs),
 in the car physics its file carries (the plugin turns on only what a policy was trained with;
 --set changes a plugin setting for every policy, e.g. --set EnableTireLoadSensitivity=1). A pace is a
@@ -20,6 +22,7 @@ minus the rate the rear slip angle changes, so neither side gets a better-behave
   of flat out  distance per second over the course's flat-out speed (the asked pace, if it holds)
   km/h         mean speed while moving (over 25 km/h)
   slide        share of moving time with the rear sliding 20 - 80 deg
+  angle        median rear slip angle (deg) while sliding (bots only)
   yaw p90      deg/s; yaw accel p90 / p99 in deg/s^2 - how violently the car is rotated
   reversals    a minute: the yaw rate going from 60 deg/s one way to 60 the other within 2 s
   lat g p90    sideways acceleration (the recording's G_Lat for a human)
@@ -153,11 +156,12 @@ def telemetry(path):
     return rows
 
 
-def bot(world, policy, pace, grip, ticks, cars, settings, seed=8, skill=None):
+def bot(world, policy, pace, grip, ticks, cars, settings, seed=8, skill=None, style=None):
     """Server-style runs of one policy at one pace: (rotation row, episode statistics)."""
     import fast_sim as fs
     import drift_env as de
-    cfg, never_reset = de.server_run_configs(policy.meta, ticks=ticks, sliding_grip=grip, pace=pace, skill=skill)
+    cfg, never_reset = de.server_run_configs(policy.meta, ticks=ticks, sliding_grip=grip, pace=pace, skill=skill,
+                                                 style=style)
     cfg = replace(cfg, plugin_settings={**cfg.plugin_settings, **settings}, recovery_start_fraction=0.0)
     env = de.DriftVecEnv(world, n_envs=cars, env_config=cfg, reward_config=never_reset, seed=seed)
     p = env.base_params
@@ -187,6 +191,8 @@ def bot(world, policy, pace, grip, ticks, cars, settings, seed=8, skill=None):
         runs.append(rotation(t, r['x'][:, i], r['z'][:, i], rear_slip[:, i], kmh[:, i], r['lat'][:, i]))
     row = pooled(runs)
     row['spin'] = float(r['spin'].mean())
+    sliding = (np.abs(rear_slip) >= 20) & (np.abs(rear_slip) <= 80) & (kmh > 25)
+    row['angle'] = float(np.median(np.abs(rear_slip[sliding]))) if sliding.any() else float('nan')
     return row, de.finalize_episode_stats(stats)
 
 
@@ -216,14 +222,14 @@ def main():
     from policy import Policy
 
     settings = {n: float(v) for n, v in (x.split('=', 1) for x in args.set)}
-    head = (f"{'':28s} {'pace':>5s} {'of flat out':>11s} {'km/h':>5s} {'slide':>6s} {'yaw p90':>7s} {'yaw accel p90/p99':>17s} "
+    head = (f"{'':28s} {'pace':>5s} {'of flat out':>11s} {'km/h':>5s} {'slide':>6s} {'angle':>5s} {'yaw p90':>7s} {'yaw accel p90/p99':>17s} "
             f"{'reversals':>9s} {'lat g p90':>9s} {'weaves':>6s} {'swings':>6s} {'off course':>10s} {'walls':>6s} {'spinning':>8s}")
 
     def line(name, pace, flat, row, st=None):
         frac = f"{st['progress_m'].sum() / st['sim_seconds'].sum() * 3.6 / flat:11.2f}" if st is not None else f"{'':11s}"
         tail = (f" {st['weaves_per_min'].mean():6.1f} {st['swings_per_min'].mean():6.1f} {st['offcourse_fraction'].mean():10.1%} "
                 f"{st['pushout_tick_fraction'].mean():6.1%} {row['spin']:8.1%}") if st is not None else ''
-        print(f"{name[:28]:28s} {pace:>5s} {frac} {row['kmh']:5.1f} {row['slide']:6.0%} {row['yaw_p90']:7.0f} "
+        print(f"{name[:28]:28s} {pace:>5s} {frac} {row['kmh']:5.1f} {row['slide']:6.0%} {row.get('angle', np.nan):5.1f} {row['yaw_p90']:7.0f} "
               f"{row['acc_p90']:8.0f} / {row['acc_p99']:<6.0f} {row['reversals']:9.1f} {row.get('lat_p90', np.nan):9.2f}" + tail,
               flush=True)
 
@@ -238,18 +244,24 @@ def main():
         print(f"\nserver: {os.path.basename(path)} (off course and weaving are simulator-only)")
         print(head)
         for pace, row in sorted(rows.items()):
-            print(f"{'server':28s} {pace:5.2f} {'':11s} {row['kmh']:5.1f} {row['slide']:6.0%} {row['yaw_p90']:7.0f} "
+            print(f"{'server':28s} {pace:5.2f} {'':11s} {row['kmh']:5.1f} {row['slide']:6.0%} {'':5s} {row['yaw_p90']:7.0f} "
                   f"{row['acc_p90']:8.0f} / {row['acc_p99']:<6.0f} {row['reversals']:9.1f} {row['lat_p90']:9.2f} "
                   f"{'':6s} {'':6s} {'':10s} {row['walls']:6.1%} {row['spin']:8.1%}   ({row['minutes']:.0f} min)")
         if not rows:
             print('  no lead-car runs with the policy driving')
-    policies = [(p, Policy.load_json(p)) for p in args.policies]
+    def parse(spec):                    # path[@angle,swing,commit,smooth]: the style dials (drift_env STYLE_*)
+        path, _, dials = spec.partition('@')
+        style = tuple(float(v) for v in dials.split(',')) if dials else None
+        if style is not None and len(style) != de.N_STYLE_OBS:
+            ap.error(f'{spec}: give all {de.N_STYLE_OBS} dials (angle,swing,commit,smooth)')
+        return path, Policy.load_json(path), style
+    policies = [parse(p) for p in args.policies]
     for course in args.track:
         world = fs.load_world(args.tracks, track=course)
         print(f"\n{course}")
         print(head)
         refs = {}
-        for name, pol in policies:
+        for name, pol, style in policies:
             physics = {**(pol.meta.get('plugin_settings') or {}), **settings}
             key = tuple(sorted((k, v) for k, v in physics.items() if k in de.PHYSICS_SETTINGS))
             if key not in refs:
@@ -266,10 +278,13 @@ def main():
             if label == 'snapshots':            # train_ppo_gpu.py --snapshot-every: run name and ticks
                 tick = os.path.basename(name)[len('policy_'):-len('.json')]
                 label = os.path.basename(os.path.dirname(os.path.dirname(name))) + (f' {int(tick) / 1e6:.0f}M' if tick.isdigit() else '')
+            if style is not None:
+                label += ' @' + ','.join(f'{v:g}' for v in style)
             if dict(key).get('EnableTireLoadSensitivity'):
                 label += ' (tire load)'
             for pace in args.paces:
-                row, st = bot(world, pol, pace, args.grip, args.ticks, args.cars, settings, seed=args.seed, skill=args.skill)
+                row, st = bot(world, pol, pace, args.grip, args.ticks, args.cars, settings, seed=args.seed, skill=args.skill,
+                              style=style)
                 line(label, f'{pace:g}', flat, row, st)
             print(f"{'':28s} flat out {flat:.1f} km/h")
 

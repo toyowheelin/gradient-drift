@@ -185,6 +185,9 @@ when releasing.
   from its `collider.kn5` and checked every 0.5 m round its edge (`BodyWallContact`, on by default).
   Before, six short pins around the direction of travel, with none straight ahead or behind, let a
   bumper into a rail by up to a metre. Run setup again to write each car's body size into its car file.
+- `drive_report.py` grades style dial settings: give a policy as `policy.json@angle,swing,commit,smooth`
+  to drive it with those dials fixed, beside a baseline in one table; a new `angle` column shows the
+  median rear slip angle while sliding.
 
 ## v0.3.1
 
