@@ -7,6 +7,40 @@ when releasing.
 
 ## Unreleased
 
+- Bots on an empty server drive as trained: with nobody connected AssettoServer ticks about twice a
+  second, and the plugin stepped the bots by one capped 0.2 s step, where the policy is trained on
+  48 - 65 ms steps. At slow corners they spun on 44 - 77% of passes (none with a player on). A long tick
+  is now stepped in full in steps of about one usual tick. New plugin setting `PolicyCatchUpSeconds`
+  (1 s; 0 = the old single step).
+- Bots chasing bots on a slow server: lead cars are now timed on the plugin's own clock (the time it
+  steps cars by) instead of the server clock. An empty server ticks about twice a second and each step is
+  capped, so a lead bot read about 40% of its real speed and its chaser held back 15 m. Chases with a
+  player on (full tick rate) are unchanged.
+- New plugin setting `TelemetrySkipEmptyServer` (on by default): no telemetry rows while no player is on.
+  An empty server used to fill the telemetry file overnight with bots alone.
+- New plugin setting `AvoidCars` (off by default): a bot slows for a car it would run into within
+  `AvoidHorizonSeconds` (1.2 s), bots and players alike, moving or stopped, by a velocity-obstacle
+  test in the racing line's frame (after ORCA). Only the car behind yields, and a bot's own chase lead
+  is left to the chase, so tandems are untouched. Pace is the only lever (no steering), held no lower
+  than the policy's slowest chase pace. No retraining: any policy that reads pace. The scorecard now
+  splits out chase hits (a chaser touching the car it chases) and the share of time a bot slowed for
+  another car; telemetry logs `AvoidShare` and `ChaseLeadId`. New tool `drift_rl/car_contacts.py`
+  sorts car-on-car contacts in a telemetry file by how the cars met (from behind, side by side,
+  crossing).
+- Physics fix (plugin and simulator): a spun bot stopped at full steering lock no longer sits still
+  with the throttle on. The forward-speed model took the front tyres' slip from the full steering
+  angle even at a standstill, so their sideways force was at its peak and its rearward part matched
+  the rear wheels' push; the car stayed at 0 km/h until the policy unwound the lock below about 30 deg.
+  The steering's part of the front slip now scales with speed below `MinSlipAngleSpeedMs`, as the
+  sideways model already did. On servers this pinned bots for 5 - 10 s at a time at corner exits
+  where they had spun. Driving at speed is unchanged.
+
+- `StuckResetSeconds` (default 8 s): a bot that has spun or stalled and not moved 5 m in that time is
+  put back on the AI line where it is, rolling, and starts afresh, as training does with such a car.
+  It waits while a player is near (the server's spawn safety distance) or another bot is on the spot.
+  Bots used to sit 20 - 70 s at a few corner exits on some tracks, many times an hour, until they
+  worked free.
+
 - Trainer: `--curated-leads SHARE` draws chase leads from a curated mix: leads that drive far off
   the line, brake a lot or steer busily (where most chase hits came from) get only that share of the
   chase episodes. `chase_report.py --by-lead` marks those leads.
@@ -38,6 +72,13 @@ when releasing.
   check refused), each point's corner radius is worked out again for the moved line, and generated
   courses' lines (version -1) can be moved too. Setup works out a new pace reference when it puts a
   new AI line in the server; before, the server kept the old line's.
+
+- Painted zone boxes are smooth curves. The course edge comes point by point, about 2 m apart, and
+  its curvature jumped from point to point, so on Klutch Kickers the boxes looked pieced together
+  from several bends. The plugin's paint and setup's zone editor now draw each box from its edge
+  smoothed along itself, as a curve with points every 0.5 m or less, and measure the depth square
+  to that curve. The edge moves in by up to about 0.3 m round a tight corner and never past the
+  painted line's inset. On Klutch the outline's curvature varies 5 to 10 times less.
 - The drift HUD shows speed in mph or km/h. It starts in the game's units where the player's CSP
   says which, and a right click on the panel switches it (remembered on their PC).
 - Arcade drift scoring: `ZoneScoreMode: Arcade` scores players freestyle, with no zones (and no

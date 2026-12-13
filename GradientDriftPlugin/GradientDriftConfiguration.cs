@@ -95,6 +95,15 @@ public class GradientDriftConfiguration
     // player's own game already gives the player its share. Off: a bot drives through the hit as if
     // nothing were there (only the player's car reacts).
     public bool CarContactPush { get; set; } = false;
+    // AvoidCars: a bot slows for a car it would run into within AvoidHorizonSeconds (CarAvoidance:
+    // a velocity-obstacle test in the AI line's frame, each car its outline at its angle to the line,
+    // grown by AvoidMarginMeters). Only the car behind yields; a bot's own chase lead is left to the
+    // chase. Its pace drops at once to what keeps clear, no lower than the slowest the policy chases at,
+    // and eases back over AvoidReleaseSeconds. Off: only spacing and chasing keep bots off other cars.
+    public bool AvoidCars { get; set; } = false;
+    public float AvoidHorizonSeconds { get; set; } = 1.2f;
+    public float AvoidMarginMeters { get; set; } = 0.3f;
+    public float AvoidReleaseSeconds { get; set; } = 1f;
     public int ChaseTrainMax { get; set; } = 3;
     public float ChaseBotRunSeconds { get; set; } = 60f;
     public float ChaseBotCooldownSeconds { get; set; } = 30f;
@@ -190,6 +199,10 @@ public class GradientDriftConfiguration
     // The telemetry file stops growing at this size (about 110 MB an hour with six bots and a
     // player; 0 = no limit). It also stops, with a line in the log, if writing it fails.
     public float TelemetryMaxFileMegabytes { get; set; } = 500f;
+
+    // No telemetry rows while no player is on (an empty server logged ~2 GB a night of bots alone).
+    // Off: log every tick, players or not (for overnight bot diagnosis).
+    public bool TelemetrySkipEmptyServer { get; set; } = true;
 
     // Adds the network's inputs to every row (about 330 bytes). Both tools need them.
     public bool LogLearnedPolicyObservations { get; set; } = true;
@@ -345,6 +358,15 @@ public class GradientDriftConfiguration
     // are decayed (time constant below) until the car is neither sliding (body slip under
     // WrongWayExitSlipDeg) nor rotating (yaw rate under WrongWayExitYawRateDegS). A held
     // drift stays well inside the threshold. The policy is trained with this in place.
+    // A bot the policy is driving that has moved less than StuckResetMinMoveMeters in
+    // StuckResetSeconds (spun, stalled, nose in a wall) is put back on the AI line at its nearest
+    // point, pointing along it and rolling, and starts afresh: what training does when a car stalls
+    // or spins (the policy never had to get out of either). Only where no player is nearer than the
+    // server's own SpawnSafetyDistanceToPlayerMeters and no other bot is close; otherwise it waits.
+    // 0 = off.
+    public float StuckResetSeconds { get; set; } = 8f;
+    public float StuckResetMinMoveMeters { get; set; } = 5f;
+
     public bool EnableWrongWayRecovery { get; set; } = true;
     public float WrongWayEntryThresholdDeg { get; set; } = 67f;
     public int WrongWayEntryTicks { get; set; } = 3;
@@ -472,6 +494,11 @@ public class GradientDriftConfiguration
     // than MaxRealDtSeconds is treated as that long.
     public float MaxLateralDynamicsSubStepSeconds { get; set; } = 0.05f;
     public float MaxRealDtSeconds { get; set; } = 0.2f;
+
+    // A server tick longer than 1.5 of the server's own tick (AssettoServer sleeps 500 ms per round
+    // while nobody is connected) is stepped in full, in steps of about one server tick, up to this
+    // many seconds; a longer one counts as this long. 0 = off: one step of at most MaxRealDtSeconds.
+    public float PolicyCatchUpSeconds { get; set; } = 1.0f;
 
     // ---- The racing line --------------------------------------------------------------------
 

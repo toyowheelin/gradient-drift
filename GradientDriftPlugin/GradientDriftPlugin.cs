@@ -161,16 +161,24 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
     private bool _adapting;
     private bool _adaptPlayersOn;
     // A tandem policy (ReadsChase): each moving player's recent states, by session id, what a bot
-    // chasing them sees (ChaseInputs); times in seconds from _chaseEpochMs.
+    // chasing them sees (ChaseInputs); times in seconds on _pluginClockS.
     private readonly Dictionary<byte, LeadTrack> _leadTracks = new();
     // this tick: each spaced bot's session id, and the car ahead it chases (ChasePlayers), if any
     private readonly Dictionary<DriftCarState, byte> _spacedIds = new();
+    // AvoidCars: this tick's cars in the line's frame (bots carry their state; players null)
+    private readonly List<(byte Id, bool IsBot, CarAvoidance.LineCar Line, DriftCarState? State)> _avoidCars = new();
     private readonly Dictionary<DriftCarState, (byte LeadId, bool IsBot, float Gap, float LeadSpeed)> _chaseTargets = new();
     private readonly HashSet<byte> _chaseClaimed = new();
     private bool _recordBotLeads;
     private readonly List<(DriftCarState Chaser, int Depth)> _chaseDepths = new();
     private readonly List<(DriftCarState State, byte LeadId, bool IsBot, float Gap, float LeadSpeed, bool Kept)> _chaseOffers = new();
-    private long _chaseEpochMs = -1;
+    // Seconds the plugin has stepped the cars by (each tick's dt, capped at MaxRealDtSeconds): the
+    // clock lead tracks are stamped with. On a slow server (an empty one ticks ~2 Hz) real time runs
+    // ahead of the capped steps, and a bot lead timed on the server clock read ~40% of its speed,
+    // so its chaser held back; on this clock a lead's speed and the chaser's own share one time base.
+    private double _pluginClockS;
+    // EnableTelemetryLogging with TelemetrySkipEmptyServer: whether this tick writes rows
+    private bool _telemetryThisTick = true;
     private int[] _gapOrder = new int[8];
     private readonly float[] _observation = new float[DriftPolicy.ObservationSize + DriftPolicy.MaxHistoryInputs];
 
@@ -181,7 +189,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
     private BotScorecard? _scorecard;
     private readonly string _trackName;
     private long _scorecardWrittenMs;
-    private readonly List<(byte SessionId, float X, float Z, float Heading)> _touchBots = new();
+    private readonly List<(byte SessionId, float X, float Z, float Heading, int ChaseId, bool ChaseIsBot)> _touchBots = new();
     private readonly List<(byte SessionId, float X, float Z, float Heading)> _touchPlayers = new();
     private readonly List<(DriftCarState State, CarContact.Body Body)> _contactBots = new();
     private long _tickCounter;
@@ -857,7 +865,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         {
             if (_cars.TryGetValue(aiState, out DriftCarState? state) && !state.HeldByStock && state.Heading.HasValue)
             {
-                _touchBots.Add((sessionId, state.Position.X, state.Position.Z, state.Heading.Value));
+                _touchBots.Add((sessionId, state.Position.X, state.Position.Z, state.Heading.Value,
+                    state.ChasingPlayer ? state.ChaseLeadId : -1, state.ChaseLeadIsBot));
             }
         }
         if (_touchBots.Count == 0)
@@ -881,7 +890,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 if (a.SessionId != b.SessionId && MathF.Abs(a.X - b.X) < ReachM && MathF.Abs(a.Z - b.Z) < ReachM
                     && ChaseInputs.CarsOverlap(a.X, a.Z, a.Heading, b.X, b.Z, b.Heading))
                 {
-                    scorecard.Touching(a.SessionId, b.SessionId, otherIsBot: true);
+                    bool chase = (a.ChaseIsBot && a.ChaseId == b.SessionId) || (b.ChaseIsBot && b.ChaseId == a.SessionId);
+                    scorecard.Touching(a.SessionId, b.SessionId, otherIsBot: true, chase);
                 }
             }
             foreach (var p in _touchPlayers)
@@ -889,7 +899,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 if (MathF.Abs(a.X - p.X) < ReachM && MathF.Abs(a.Z - p.Z) < ReachM
                     && ChaseInputs.CarsOverlap(a.X, a.Z, a.Heading, p.X, p.Z, p.Heading))
                 {
-                    scorecard.Touching(a.SessionId, p.SessionId, otherIsBot: false);
+                    scorecard.Touching(a.SessionId, p.SessionId, otherIsBot: false, !a.ChaseIsBot && a.ChaseId == p.SessionId);
                 }
             }
         }
@@ -1002,7 +1012,37 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         }
         try
         {
-            UpdateCars();
+            long nowMs = _sessionManager.ServerTimeMilliseconds;
+            float stepS = 1f / _tickRateHz;
+            if (_lastUpdateTimeMs < 0)
+            {
+                UpdateCars(nowMs, stepS);
+            }
+            else
+            {
+                // With nobody connected AssettoServer's main loop sleeps 500 ms between rounds, so
+                // ticks come at ~2 Hz. The policy is trained on 48 - 65 ms steps; one 200 ms step
+                // spins it at slow corners. A long tick is stepped in full in steps of about one
+                // server tick (up to PolicyCatchUpSeconds), so the bots drive as trained whether or
+                // not anyone is on.
+                float elapsedS = Math.Max(0f, (nowMs - _lastUpdateTimeMs) / 1000f);
+                float catchUpS = _configuration.PolicyCatchUpSeconds;
+                if (catchUpS > 0f && elapsedS > 1.5f * stepS)
+                {
+                    elapsedS = Math.Min(elapsedS, catchUpS);
+                    int steps = Math.Max(1, (int)MathF.Ceiling(elapsedS / stepS));
+                    float dt = elapsedS / steps;
+                    for (int k = steps - 1; k >= 0; k--)
+                    {
+                        UpdateCars(nowMs - (long)(k * dt * 1000f), dt);
+                    }
+                }
+                else
+                {
+                    UpdateCars(nowMs, Math.Min(elapsedS, _configuration.MaxRealDtSeconds));
+                }
+            }
+            _lastUpdateTimeMs = nowMs;
             _botNames?.Update();
             _failedUpdates = 0;
         }
@@ -1023,7 +1063,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         }
     }
 
-    private void UpdateCars()
+    // One step of every bot, dt seconds long, ending at server time nowMs.
+    private void UpdateCars(long nowMs, float dt)
     {
         DriftPolicy? policy = _policy;
         TriangleGrid? collision = _collisionGrid;
@@ -1038,11 +1079,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         _tickCounter++;
         long tickStart = PluginTiming.Now();
 
-        long nowMs = _sessionManager.ServerTimeMilliseconds;
-        float dt = _lastUpdateTimeMs < 0
-            ? 1f / _tickRateHz
-            : Math.Clamp((nowMs - _lastUpdateTimeMs) / 1000f, 0f, _configuration.MaxRealDtSeconds);
-        _lastUpdateTimeMs = nowMs;
+        _pluginClockS += dt;
 
         HumanCarSample human = SampleHumanCar();
         _players?.Sample(_entryCarManager, nowMs);
@@ -1080,8 +1117,15 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         }
 
         _scorecard?.Tick(nowMs, players);
+        _telemetryThisTick = players > 0 || !_configuration.TelemetrySkipEmptyServer;
         FormTrains();
         HoldSpacing(policy, dt);
+        if (_configuration.AvoidCars && policy.ReadsPace && policy.PaceIsFraction)
+        {
+            long avoidStart = PluginTiming.Now();
+            AvoidCars(policy, dt);
+            _timing.Add(PluginTiming.Part.Sensors, avoidStart);
+        }
 
         int aiCarsUpdated = 0;
         foreach (var (sessionId, aiState) in _driven)
@@ -1129,7 +1173,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         // still log the human car, so a calibration drive near the pits is not lost. SessionId
         // 255 marks a row with no AI car in it.
         DriftTelemetry? telemetry = _telemetry;
-        if (aiCarsUpdated == 0 && human.SessionId >= 0 && telemetry != null)
+        if (aiCarsUpdated == 0 && human.SessionId >= 0 && telemetry != null && _telemetryThisTick)
         {
             var row = new DriftTelemetryRow
             {
@@ -1140,6 +1184,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 PolicyObservation = "",
                 GapAheadM = -1f,
                 FollowLeadId = -1,
+                AvoidShare = 1f,
+                ChaseLeadId = -1,
             };
             telemetry.Write(in row, in human);
         }
@@ -1185,6 +1231,10 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
             PlaceInLargestGap(sessionId, state);
             _cars[aiState] = state;
         }
+        else
+        {
+            state = ResetIfStuck(sessionId, aiState, state);
+        }
 
         Vector3 position = state.Position;
         Vector3 velocity = state.Velocity;
@@ -1201,9 +1251,11 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
             PolicyObservation = "",
             RearSlidingGrip = state.RearSlidingGrip,
             GapAheadM = state.GapAheadM,
-            Pace = state.Pace,
+            Pace = state.AskedPace,
             PaceOver = state.Policy.PaceOver,
             FollowLeadId = -1,
+            AvoidShare = state.AvoidShare,
+            ChaseLeadId = state.ChasingPlayer ? state.ChaseLeadId : -1,
         };
 
         float crossTrackError = 0f;
@@ -1292,7 +1344,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 firstTick ? 0f : (state.OwnSpeed ?? 0f),
                 state.LateralVelocity, state.YawRate, crossTrackError, radius, nearestPointId, lineAngle,
                 aiState.MaxSpeed, state.Policy, heading, state.PreviousPins, dt, state.WrongWayRecovering,
-                _car.MaxSteerAngleRadians, state.RearSlidingGrip, _courseEdges, state.Pace, state.Policy.PaceOver,
+                _car.MaxSteerAngleRadians, state.RearSlidingGrip, _courseEdges, state.AskedPace, state.Policy.PaceOver,
                 _car, _configuration.EnableTireLoadSensitivity, state.Style.Skill, state.Style.Dials);
             if (policy.InputCount > DriftPolicy.ObservationSizeV6)
             {
@@ -1302,7 +1354,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                     && _leadTracks.TryGetValue(state.ChaseLeadId, out LeadTrack? lead) && lead.Count > 0)
                 {
                     float arc = _lapArc[segmentA] + segmentT * Vector3.Distance(_spline.Points[segmentA].Position, _spline.Points[segmentB].Position);
-                    float leadAgeS = (_sessionManager.ServerTimeMilliseconds - _chaseEpochMs) / 1000f - lead.Latest.TimeS;
+                    float leadAgeS = (float)_pluginClockS - lead.Latest.TimeS;
                     ChaseInputs.Fill(_observation, lead, position.X, position.Z, heading, arc, crossTrackError,
                         firstTick ? 0f : (state.OwnSpeed ?? 0f), _lapLength, dt, Math.Clamp(leadAgeS + ChaseLeadLatencyS, 0.04f, 0.2f),
                         ChaseInputs.AskInput(state.Style.ChaseGapMeters), ref state.ChaseLastGap);
@@ -1596,7 +1648,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
             row.PolicySteerAction = steerAction;
             row.PolicySpeedAction = speedAction;
             row.PolicyBrakeAction = brakeAction;
-            if (_telemetry != null && _configuration.LogLearnedPolicyObservations)
+            if (_telemetry != null && _telemetryThisTick && _configuration.LogLearnedPolicyObservations)
             {
                 long formatStart = PluginTiming.Now();
                 row.PolicyObservation = DriftPolicy.FormatObservation(_observation);
@@ -1782,10 +1834,10 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         _timing.Add(PluginTiming.Part.Sensors, sensorStart);
 
         _scorecard?.Driven(sessionId, dt, state.HeldByStock, row.PolicyActive, new Vector2(velocity.X, velocity.Z).Length(),
-            row.SlipAngle, row.WallPushOutM, row.WrongWayRecovering, state.ScoreChaseGap, state.ChaseLeadIsBot);
+            row.SlipAngle, row.WallPushOutM, row.WrongWayRecovering, state.ScoreChaseGap, state.ChaseLeadIsBot, state.AvoidShare);
         state.ScoreChaseGap = float.NaN;
 
-        if (_telemetry != null)
+        if (_telemetry != null && _telemetryThisTick)
         {
             row.PosX = position.X;
             row.PosY = position.Y;
@@ -1819,7 +1871,10 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         float mass = (_car.FrontStaticLoadN + _car.RearStaticLoadN) / 9.80665f;
         float slipAngleSpeed = MathF.Max(previousOwnSpeed, _configuration.MinSlipAngleSpeedMs);
         float steer = state.Policy.LastSteerCommandRadians;
-        float frontSlipAngle = MathF.Atan2(state.LateralVelocity + _car.DistanceCgToFrontAxleM * state.YawRate, slipAngleSpeed) - steer;
+        // the steering's part scaled with speed below MinSlipAngleSpeedMs, as in the sideways model: a
+        // stopped car at full lock has no front tyre force dragging it (it used to pin a spun bot still)
+        float frontSlipAngle = MathF.Atan2(state.LateralVelocity + _car.DistanceCgToFrontAxleM * state.YawRate, slipAngleSpeed)
+            - steer * Math.Clamp(previousOwnSpeed / slipAngleSpeed, 0f, 1f);
         float rearSlipAngle = MathF.Atan2(state.LateralVelocity - _car.DistanceCgToRearAxleM * state.YawRate, slipAngleSpeed);
         bool roundCurve = _configuration.RoundTireCurve;
         (float frontCurveAngle, float rearCurveAngle) = _car.TireCurveAngles(roundCurve);
@@ -1869,7 +1924,10 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         float mass = (_car.FrontStaticLoadN + _car.RearStaticLoadN) / 9.80665f;
         float slipAngleSpeed = MathF.Max(previousOwnSpeed, _configuration.MinSlipAngleSpeedMs);
         float steer = state.Policy.LastSteerCommandRadians;
-        float frontSlipAngle = MathF.Atan2(state.LateralVelocity + _car.DistanceCgToFrontAxleM * state.YawRate, slipAngleSpeed) - steer;
+        // the steering's part scaled with speed below MinSlipAngleSpeedMs, as in the sideways model: a
+        // stopped car at full lock has no front tyre force dragging it (it used to pin a spun bot still)
+        float frontSlipAngle = MathF.Atan2(state.LateralVelocity + _car.DistanceCgToFrontAxleM * state.YawRate, slipAngleSpeed)
+            - steer * Math.Clamp(previousOwnSpeed / slipAngleSpeed, 0f, 1f);
         float rearSlipAngle = MathF.Atan2(state.LateralVelocity - _car.DistanceCgToRearAxleM * state.YawRate, slipAngleSpeed);
         float fyFront = LateralTireForce(frontSlipAngle, _muFront,
             _car.FrontStaticLoadN, _car.TireCurveAngles(_configuration.RoundTireCurve).Front, 1f, _configuration.RoundTireCurve);
@@ -2132,7 +2190,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         float speed = Math.Clamp(progress, -2f, 5f) / MathF.Max(dt, 1e-3f);
         // never more than the car's speed limit (drift_env._step_one asks the same): a long
         // straight's reference can run far past what any bot is allowed to reach
-        float askedKmh = state.Pace * MathF.Min(_paceReferenceKmh![askedPointId] * _car.PaceScale, maxSpeedMs * 3.6f);
+        float askedKmh = state.AskedPace * MathF.Min(_paceReferenceKmh![askedPointId] * _car.PaceScale, maxSpeedMs * 3.6f);
         state.LineSpeedMs = speed;
         state.PaceOneMs = MathF.Min(_paceReferenceKmh![askedPointId] * _car.PaceScale, maxSpeedMs * 3.6f) / 3.6f;
         if (p.PaceTicks == 0)
@@ -2723,7 +2781,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         finally
         {
             DriftTelemetry? telemetry = _telemetry;
-            if (telemetry != null)
+            if (telemetry != null && _telemetryThisTick)
             {
                 var status = follower.Status;
                 float heading = status.Rotation.X + MathF.PI / 2f;
@@ -2748,6 +2806,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                     FollowDelayMs = delayLogged,
                     FollowGapM = delayLogged >= 0f ? Vector3.Distance(status.Position, _aheadPositionBefore) : -1f,
                     FollowOffsetM = offsetLogged,
+                    AvoidShare = 1f,
+                    ChaseLeadId = -1,
                 };
                 telemetry.Write(in row, in human);
             }
@@ -3008,6 +3068,132 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                 state.RearSlidingGrip += (target - state.RearSlidingGrip) * ease;
             }
         }
+    }
+
+    // AvoidCars, once a tick after HoldSpacing (so after each bot's pace and chase are set): every
+    // bot against every other car near it (bots and players, moving or not), in the AI line's frame
+    // (CarAvoidance). Its own chase lead is left out: the chase law already keeps that gap, and
+    // tandem means running close. A bot chasing this one is behind it, so it yields anyway. The
+    // tightest share caps the pace at once; a lifted cap eases back over AvoidReleaseSeconds.
+    private void AvoidCars(DriftPolicy policy, float dt)
+    {
+        const float ReachAlongM = 30f;
+        const float ReachAcrossM = 10f;
+        _avoidCars.Clear();
+        foreach (var (state, _) in _spaced)
+        {
+            if (state.Heading.HasValue && _spacedIds.TryGetValue(state, out byte id)
+                && LineFrame(state.Position, state.Velocity, state.Heading.Value, out CarAvoidance.LineCar line))
+            {
+                _avoidCars.Add((id, true, line, state));
+            }
+        }
+        foreach (EntryCar car in _entryCarManager.EntryCars)
+        {
+            if (car.AiControlled || car.Client?.HasSentFirstUpdate != true)
+            {
+                continue;
+            }
+            var status = car.Status;
+            if (LineFrame(status.Position, status.Velocity, status.Rotation.X + MathF.PI / 2f, out CarAvoidance.LineCar line))
+            {
+                _avoidCars.Add((car.SessionId, false, line, null));
+            }
+        }
+        float horizon = MathF.Max(0.1f, _configuration.AvoidHorizonSeconds);
+        float margin = MathF.Max(0f, _configuration.AvoidMarginMeters);
+        float release = Math.Min(1f, dt / MathF.Max(_configuration.AvoidReleaseSeconds, 1e-3f));
+        float floorPace = policy.ReadsChase ? policy.PaceLow * policy.ChasePaceMin : policy.PaceLow;
+        for (int i = 0; i < _avoidCars.Count; i++)
+        {
+            var (id, isBot, own, state) = _avoidCars[i];
+            if (!isBot || state == null)
+            {
+                continue;
+            }
+            float share = 1f;
+            float v = MathF.Max(0f, own.Vs);
+            // the slowest share the policy is asked to drive (its slowest chase pace, at this speed)
+            float floor = state.PaceOneMs > 0f && v > 0.5f ? Math.Clamp(floorPace * state.PaceOneMs / v, 0f, 1f) : 1f;
+            if (floor < 1f)
+            {
+                for (int j = 0; j < _avoidCars.Count; j++)
+                {
+                    var (otherId, otherIsBot, other, _) = _avoidCars[j];
+                    if (j == i || (otherIsBot && otherId == id)
+                        || (state.ChasingPlayer && state.ChaseLeadId == otherId && state.ChaseLeadIsBot == otherIsBot))
+                    {
+                        continue;
+                    }
+                    // the other car's distance along the line from this one, -half a lap .. +half a lap
+                    float along = WrapAlongLap(other.S - own.S);
+                    if (along > 0.5f * _lapLength)
+                    {
+                        along -= _lapLength;
+                    }
+                    var rel = other;
+                    rel.S = own.S + along;
+                    if (rel.S - own.S > ReachAlongM || own.S - rel.S > ReachAlongM || MathF.Abs(rel.D - own.D) > ReachAcrossM)
+                    {
+                        continue;
+                    }
+                    share = MathF.Min(share, CarAvoidance.SpeedShare(in own, in rel, horizon, margin, floor));
+                }
+            }
+            float cap = share < 1f ? MathF.Max(floorPace, share * v / state.PaceOneMs) : float.PositiveInfinity;
+            if (share < 1f && state.AvoidShare >= 1f)
+            {
+                VerboseLog.Information("GradientDrift: bot {Id} slows to {Share:P0} of its speed for another car", id, share);
+            }
+            state.AvoidShare = share;
+            if (cap <= state.AvoidPaceCap)
+            {
+                state.AvoidPaceCap = cap;
+            }
+            else if (float.IsPositiveInfinity(cap) && state.AvoidPaceCap >= state.Pace)
+            {
+                state.AvoidPaceCap = float.PositiveInfinity;           // eased back past the pace: no limit
+            }
+            else
+            {
+                // ease back up toward the new cap, or past the pace when there is none
+                float to = float.IsPositiveInfinity(cap) ? state.Pace * 1.05f + 0.01f : cap;
+                state.AvoidPaceCap += (to - state.AvoidPaceCap) * release;
+            }
+        }
+    }
+
+    // A car in the AI line's frame (CarAvoidance.LineCar): its distance along the line (the nearest
+    // point's, moved along the line to the car), offset across it, velocity along and across it, and
+    // heading against the line's direction. False off the lap's line.
+    private bool LineFrame(Vector3 position, Vector3 velocity, float heading, out CarAvoidance.LineCar line)
+    {
+        line = default;
+        if (_lapArc == null)
+        {
+            return false;
+        }
+        int point = _spline.WorldToSpline(position).PointId;
+        if (point < 0 || point >= _lapArc.Length)
+        {
+            return false;
+        }
+        Vector3 forward = _spline.Operations.GetForwardVector(point);
+        float fl = MathF.Sqrt(forward.X * forward.X + forward.Z * forward.Z);
+        if (fl < 1e-4f)
+        {
+            return false;
+        }
+        float fx = forward.X / fl, fz = forward.Z / fl;
+        Vector3 at = _spline.Points[point].Position;
+        float rx = position.X - at.X, rz = position.Z - at.Z;
+        // across: to the left of travel (the line's forward turned +90 degrees in x/z)
+        line.S = _lapArc[point] + rx * fx + rz * fz;
+        line.D = -rx * fz + rz * fx;
+        line.Vs = velocity.X * fx + velocity.Z * fz;
+        line.Vd = -velocity.X * fz + velocity.Z * fx;
+        line.Theta = WrapPiF(heading - MathF.Atan2(fz, fx));
+        return true;
     }
 
     // ChasePlayers: whether this bot chases a player ahead of it, and if so its pace from the IDM.
@@ -3380,12 +3566,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
     private void RecordLeadTrack(byte id, Vector3 position, Vector3 velocity3, float yawRotation, float wheelAngle,
         float gas, bool brake, int point)
     {
-        long nowMs = _sessionManager.ServerTimeMilliseconds;
-        if (_chaseEpochMs < 0)
-        {
-            _chaseEpochMs = nowMs;
-        }
-        float timeS = (nowMs - _chaseEpochMs) / 1000f;
+        float timeS = (float)_pluginClockS;
         if (!_leadTracks.TryGetValue(id, out LeadTrack? track))
         {
             track = new LeadTrack();
@@ -3498,6 +3679,106 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
             }
         }
         return nearest < 0f ? -1f : MathF.Max(0f, nearest - train - CarLengthMeters);
+    }
+
+    // StuckResetSeconds: a bot the policy has (not one the server's AI holds) that has not moved
+    // StuckResetMinMoveMeters in that time goes back onto the line at its nearest point, along it at
+    // half the stock AI's speed there (at least 3 m/s), with a fresh state, as training resets a
+    // stalled or spun car. Waits while a player is near the spot or another bot is on it.
+    private const float StuckResetMinSpeedMs = 3f;
+    private const float StuckResetSpeedShare = 0.5f;
+    private const float StuckResetBotClearanceM = 10f;
+    private int _stuckResets;
+
+    private DriftCarState ResetIfStuck(byte sessionId, AiState aiState, DriftCarState state)
+    {
+        float limit = _configuration.StuckResetSeconds;
+        if (limit <= 0f || state.HeldByStock || !state.Heading.HasValue)
+        {
+            return state;
+        }
+        long now = _sessionManager.ServerTimeMilliseconds;
+        Vector3 position = state.Position;
+        if (state.StuckAnchor is not Vector3 anchor
+            || new Vector2(position.X - anchor.X, position.Z - anchor.Z).Length() >= _configuration.StuckResetMinMoveMeters)
+        {
+            state.StuckAnchor = position;
+            state.StuckSinceMs = now;
+            return state;
+        }
+        if (now - state.StuckSinceMs < limit * 1000f)
+        {
+            return state;
+        }
+
+        int pointId = _spline.WorldToSpline(position).PointId;
+        if (pointId < 0 || pointId >= _spline.Points.Length)
+        {
+            return state;
+        }
+        Vector3 forward = _spline.Operations.GetForwardVector(pointId);
+        if (new Vector2(forward.X, forward.Z).LengthSquared() <= 0.0001f)
+        {
+            return state;
+        }
+        Vector3 spot = _spline.Points[pointId].Position;
+        if (!SpotClearOfPlayers(spot) || !SpotClearOfBots(state, spot))
+        {
+            return state;
+        }
+
+        Vector3 along = Vector3.Normalize(new Vector3(forward.X, 0f, forward.Z));
+        float speed = MathF.Max(StuckResetMinSpeedMs, StuckResetSpeedShare * aiState.MaxSpeed);
+        var fresh = new DriftCarState(spot, along * speed, state.SpawnCounter)
+        {
+            RearSlidingGrip = state.RearSlidingGrip,
+            Pace = state.Pace,
+            Style = state.Style,
+            PreviousNearestPointId = pointId,
+            StuckAnchor = spot,
+            StuckSinceMs = now,
+        };
+        _cars[aiState] = fresh;
+        _stuckResets++;
+        _scorecard?.Stuck(sessionId);
+        VerboseLog.Information("GradientDrift: bot {SessionId} had not moved {Meters:F0} m in {Seconds:F0} s near AI-line point {Point}: put back on the line there ({Count} resets since start)",
+            sessionId, _configuration.StuckResetMinMoveMeters, limit, pointId, _stuckResets);
+        return fresh;
+    }
+
+    // No active player within the server's own SpawnSafetyDistanceToPlayerMeters of the spot (where
+    // it would not spawn a car in view either).
+    private bool SpotClearOfPlayers(Vector3 spot)
+    {
+        long now = _sessionManager.ServerTimeMilliseconds;
+        foreach (EntryCar car in _entryCarManager.EntryCars)
+        {
+            if (car.AiControlled || car.Client?.HasSentFirstUpdate != true
+                || now - car.LastActiveTime >= _aiParams.PlayerAfkTimeoutMilliseconds)
+            {
+                continue;
+            }
+            if (Vector3.DistanceSquared(car.Status.Position, spot) < _aiParams.SpawnSafetyDistanceToPlayerSquared)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // No other bot the plugin drives within StuckResetBotClearanceM of the spot.
+    private bool SpotClearOfBots(DriftCarState self, Vector3 spot)
+    {
+        foreach (DriftCarState other in _cars.Values)
+        {
+            if (!ReferenceEquals(other, self)
+                && new Vector2(other.Position.X - spot.X, other.Position.Z - spot.Z).LengthSquared()
+                   < StuckResetBotClearanceM * StuckResetBotClearanceM)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     // HoldBotSpacing: a car just taken over goes to the middle of the largest gap between the

@@ -62,6 +62,10 @@ The settings come in two kinds:
 | `ChaseBotRunSeconds` | `60` | With `ChaseBots`: how long a bot chases another bot before it drops back (0 = no limit). Chasing a player is never timed. |
 | `ChaseBotCooldownSeconds` | `30` | With `ChaseBots`: after a bot-on-bot chase ends, how long that bot takes up no other bot, so trains break up and form again. |
 | `CarContactPush` | `false` | Bots feel other cars' mass. A bot that touches a player's car or another bot takes its share of the collision: it is pushed back (or along, if hit from behind), and an off-centre hit turns it. The hit is shared by the two cars' masses, so a light car is pushed more than a heavy one: each bot's and each player's car comes from its model's car file (setup writes one for every car in the entry list; a player's car without one counts as the bot's own car). When two bots touch, both are pushed. The player's own game already gives the player its share. A player who keeps pushing a bot moves it: while the two cars stay in contact the bot is kept moving away at least as fast as the player drives into it (a player's game treats the bot as a fixed object, so after the first hit there is little closing speed left to share). With this off, a bot drives through a hit as if nothing were there. Policies trained with the push (`--chase-touch-push`) expect it on. |
+| `AvoidCars` | `false` | Bots slow for cars they would otherwise run into. Without it a bot sees another car only while it chases it, so a car that is not chased (a spun or stopped player, a car alongside, a bot whose chase another bot has taken) is invisible until they touch. Each tick every bot looks at the cars near it (bots and players, moving or not) in the racing line's frame, each car its outline at its own angle to the line, and predicts at constant speed whether one would touch it within `AvoidHorizonSeconds`. If so, its pace drops at once to the most that keeps clear (a velocity-obstacle test, after ORCA; CREDITS.md), no lower than the slowest pace the policy chases at, and eases back once the road is clear. Only the car behind yields, never the one ahead, and a bot's own chase lead is left to the chase, so tandems are untouched. Pace is the only lever: the bot does not steer around, and at its slowest pace it still rolls (so it softens, rather than always prevents, hitting a car stopped across the track). |
+| `AvoidHorizonSeconds` | `1.2` | With `AvoidCars`: how far ahead in time a bot looks for a car it would touch. Longer slows earlier and more often. |
+| `AvoidMarginMeters` | `0.3` | With `AvoidCars`: room added around each car's outline. |
+| `AvoidReleaseSeconds` | `1` | With `AvoidCars`: how quickly a bot's pace comes back once nothing is in the way (time constant). |
 
 ### Each bot's own style
 
@@ -155,6 +159,7 @@ stopped for 30 seconds, and a line when it moves again. Nothing while the bots d
 |---|---|---|
 | `EnableTelemetryLogging` | `false` | Writes `drift_physics_telemetry_<date>_<time>.csv` in the server folder: one row per bot per tick. For checking a policy on a server with `drift_rl/check_plugin_policy.py` and `drive_report.py --telemetry`. About 110 MB an hour with six bots. |
 | `TelemetryMaxFileMegabytes` | `500` | The telemetry file stops growing at this size. 0 = no limit. It also stops, with a line in the log, if a write fails. |
+| `TelemetrySkipEmptyServer` | `true` | No telemetry rows while no player is on the server. Turn off to log bots on an empty server overnight. |
 | `EnableScorecard` | `false` | A short report card per server session of how the bots drove: slide and spin share, wall time and wall hits, car hits (bots and players), chase time and gap (p10/p50/p90, share within 2 m of `ChaseGapMeters`), how often the server's own AI had them, stuck episodes, wrong-way recoveries. Only time with a player on the server counts: once the last one leaves, the bots still out are being taken away and are left out (the card says how many bot-minutes that was). Written as `<start>_<track>_<session>.txt` (a table) and `.json` into `ScorecardFolder`; `drift_rl/scorecard_report.py` puts several side by side. A few KB a session. |
 | `ScorecardFolder` | `gradientdrift_scorecards` | Where the scorecards go, relative to the server folder. |
 | `ScorecardWriteMinutes` | `10` | The scorecard is rewritten this often while a session runs (so a crash loses at most this much), and once more when the session ends or the server stops. |
@@ -236,7 +241,8 @@ Many are replaced at start, without anything in the YAML:
 | `MaxLongitudinalDecelMs2` | `5.6` | Hardest braking, m/s² |
 | `MinSlipAngleSpeedMs` | `3.0` | Speed floor in the slip-angle formula |
 | `MaxLateralDynamicsSubStepSeconds` | `0.05` | Longest physics sub-step |
-| `MaxRealDtSeconds` | `0.2` | A longer server tick is treated as this long |
+| `MaxRealDtSeconds` | `0.2` | With `PolicyCatchUpSeconds` 0: a longer server tick is treated as this long |
+| `PolicyCatchUpSeconds` | `1` | A server tick longer than 1.5 of its usual length is stepped in full, in steps of about one usual tick, up to this many seconds (a longer one counts as this long). AssettoServer sleeps 500 ms per round while nobody is connected; stepped in one go, the policy (trained on 48 - 65 ms steps) spun at slow corners. 0 = off |
 
 ### Wrong-way recovery (the one safety net)
 
@@ -246,6 +252,8 @@ sideways speed are damped until it's straight again. The policy is trained with 
 | Setting | Default | |
 |---|---|---|
 | `EnableWrongWayRecovery` | `true` | |
+| `StuckResetSeconds` | `8` | A bot the policy drives that has moved less than `StuckResetMinMoveMeters` in this time (spun, stalled) is put back on the AI line at its nearest point, rolling along it, with a fresh state, as training resets such a car. Only with no player nearer than the server's `SpawnSafetyDistanceToPlayerMeters` and no other bot within 10 m; otherwise it waits. 0 = off. |
+| `StuckResetMinMoveMeters` | `5` | See `StuckResetSeconds`. |
 | `WrongWayEntryThresholdDeg` | `67` | Policy file |
 | `WrongWayEntryTicks` | `3` | Policy file |
 | `WrongWayExitSlipDeg` | `30` | Policy file |
