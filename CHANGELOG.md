@@ -7,33 +7,6 @@ when releasing.
 
 ## Unreleased
 
-### What this release is about
-
-- **Cleaner driving.** Walls now touch the bot's whole body, sized from its collider, so noses and
-  tails stay out of guard rails. A bot that spins and stops at full lock no longer sits still with
-  the throttle on, and a bot that hasn't moved in `StuckResetSeconds` is put back on the line. On an
-  empty server the bots are stepped the way they were trained, so they stop spinning in slow corners.
-  The drift line no longer adds bends the racing line does not have.
-- **Tighter tandems.** Lead cars are timed on the plugin's own clock, so a bot chasing a bot on a
-  quiet server no longer hangs back 15 m. Gaps to players and in `AvoidCars` are measured between car
-  bodies, as the chase gap already was. On a test server, `ChaseGapMeters: 1`,
-  `ChaseTimeGapSeconds: 0.1`, `ChasePaceMaxPercent: 130` with `AdaptToPlayers: false` brought bots to
-  about 4.9 m behind a player (median, was 7.4 m).
-- **Avoiding other cars** (untested on a server). `AvoidCars` (off by default) slows a bot for a
-  car it would run into, players and bots alike, without touching tandems.
-- **Driving styles.** Four style dials (angle, swing, commit, smooth) set how a bot drifts, for all
-  bots or per bot (`BotStyle*`, `BotStyles`). `smooth` works with any policy; the others need a policy
-  trained with the dials.
-- **Scoring for players.** Players' runs are scored through the track's drift zones or in a freestyle
-  arcade mode, with a HUD, chat lines, `/zones` and `/top`, and a per-server leaderboard. Zones are
-  painted on the road for players with Custom Shaders Patch, and setup has a zone editor.
-- **Learning from players.** `RecordPlayers` (off by default; untested with other players online)
-  records every player's car under a hashed ID. The trainer can fine-tune a policy without losing
-  its drift (rehearsal, an anchor to the starting policy, and a value warm-up), ask for chase gaps in
-  recorded drivers' proportions, and draw hard chase leads a set share of the time.
-
-### Changes
-
 - Bots on an empty server drive as trained: with nobody connected AssettoServer ticks about twice a
   second, and the plugin stepped the bots by one capped 0.2 s step, where the policy is trained on
   48 - 65 ms steps. At slow corners they spun on 44 - 77% of passes (none with a player on). A long tick
@@ -45,11 +18,11 @@ when releasing.
   player on (full tick rate) are unchanged.
 - New plugin setting `TelemetrySkipEmptyServer` (on by default): no telemetry rows while no player is on.
   An empty server used to fill the telemetry file overnight with bots alone.
-- Gaps measured between car bodies: `LeadPlayers` now measures a player close behind (within 20 m) from
+- Gaps measured between car bodies (not yet tested on a server): `LeadPlayers` now measures a player close behind (within 20 m) from
   the bot's rear or side to the player's nose or nearest corner, slide angle included, instead of along
   the line less a car length; `AvoidCars` places each outline where the chase gap does (0.15 m behind
   the car's position).
-- New plugin setting `AvoidCars` (off by default): a bot slows for a car it would run into within
+- New plugin setting `AvoidCars` (off by default; not yet tested on a server): a bot slows for a car it would run into within
   `AvoidHorizonSeconds` (1.2 s), bots and players alike, moving or stopped, by a velocity-obstacle
   test in the racing line's frame (after ORCA). Only the car behind yields, and a bot's own chase lead
   is left to the chase, so tandems are untouched. Pace is the only lever (no steering), held no lower
@@ -81,7 +54,7 @@ when releasing.
   the bots fell out of their drifts there and hit more walls. It also keeps 3 m from either edge where
   it can. Tracks whose zones are near the racing line come out the same.
 
-- `RecordPlayers`: the plugin can record every connected player's car (as their game reports it)
+- `RecordPlayers` (not yet tested with other players online): the plugin can record every connected player's car (as their game reports it)
   into a compressed file per server start, for learning how people drift on your own server.
   Players appear only as a salted hash of their Steam ID. `tools/players_to_monitor.py` turns a file
   into the AI Car Monitor's format drift_rl reads. Off by default; `LogHumanCarForCalibration`
