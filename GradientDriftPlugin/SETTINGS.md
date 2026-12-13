@@ -241,7 +241,8 @@ Many are replaced at start, without anything in the YAML:
 | `MaxLongitudinalDecelMs2` | `5.6` | Hardest braking, m/s² |
 | `MinSlipAngleSpeedMs` | `3.0` | Speed floor in the slip-angle formula |
 | `MaxLateralDynamicsSubStepSeconds` | `0.05` | Longest physics sub-step |
-| `MaxRealDtSeconds` | `0.2` | A longer server tick is treated as this long |
+| `MaxRealDtSeconds` | `0.2` | With `PolicyCatchUpSeconds` 0: a longer server tick is treated as this long |
+| `PolicyCatchUpSeconds` | `1` | A server tick longer than 1.5 of its usual length is stepped in full, in steps of about one usual tick, up to this many seconds (a longer one counts as this long). AssettoServer sleeps 500 ms per round while nobody is connected; stepped in one go, the policy (trained on 48 - 65 ms steps) spun at slow corners. 0 = off |
 
 ### Wrong-way recovery (the one safety net)
 
