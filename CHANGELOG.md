@@ -7,6 +7,17 @@ when releasing.
 
 ## Unreleased
 
+- Bots on an empty server drive as trained: with nobody connected AssettoServer ticks about twice a
+  second, and the plugin stepped the bots by one capped 0.2 s step, where the policy is trained on
+  48 - 65 ms steps. At slow corners they spun on 44 - 77% of passes (none with a player on). A long tick
+  is now stepped in full in steps of about one usual tick. New plugin setting `PolicyCatchUpSeconds`
+  (1 s; 0 = the old single step).
+- Bots chasing bots on a slow server: lead cars are now timed on the plugin's own clock (the time it
+  steps cars by) instead of the server clock. An empty server ticks about twice a second and each step is
+  capped, so a lead bot read about 40% of its real speed and its chaser held back 15 m. Chases with a
+  player on (full tick rate) are unchanged.
+- New plugin setting `TelemetrySkipEmptyServer` (on by default): no telemetry rows while no player is on.
+  An empty server used to fill the telemetry file overnight with bots alone.
 - Gaps measured between car bodies: `LeadPlayers` now measures a player close behind (within 20 m) from
   the bot's rear or side to the player's nose or nearest corner, slide angle included, instead of along
   the line less a car length; `AvoidCars` places each outline where the chase gap does (0.15 m behind

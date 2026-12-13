@@ -162,7 +162,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
     private bool _adapting;
     private bool _adaptPlayersOn;
     // A tandem policy (ReadsChase): each moving player's recent states, by session id, what a bot
-    // chasing them sees (ChaseInputs); times in seconds from _chaseEpochMs.
+    // chasing them sees (ChaseInputs); times in seconds on _pluginClockS.
     private readonly Dictionary<byte, LeadTrack> _leadTracks = new();
     // this tick: each spaced bot's session id, and the car ahead it chases (ChasePlayers), if any
     private readonly Dictionary<DriftCarState, byte> _spacedIds = new();
@@ -173,7 +173,13 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
     private bool _recordBotLeads;
     private readonly List<(DriftCarState Chaser, int Depth)> _chaseDepths = new();
     private readonly List<(DriftCarState State, byte LeadId, bool IsBot, float Gap, float LeadSpeed, bool Kept)> _chaseOffers = new();
-    private long _chaseEpochMs = -1;
+    // Seconds the plugin has stepped the cars by (each tick's dt, capped at MaxRealDtSeconds): the
+    // clock lead tracks are stamped with. On a slow server (an empty one ticks ~2 Hz) real time runs
+    // ahead of the capped steps, and a bot lead timed on the server clock read ~40% of its speed,
+    // so its chaser held back; on this clock a lead's speed and the chaser's own share one time base.
+    private double _pluginClockS;
+    // EnableTelemetryLogging with TelemetrySkipEmptyServer: whether this tick writes rows
+    private bool _telemetryThisTick = true;
     private int[] _gapOrder = new int[8];
     private readonly float[] _observation = new float[DriftPolicy.ObservationSize + DriftPolicy.MaxHistoryInputs];
 
@@ -1007,7 +1013,37 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         }
         try
         {
-            UpdateCars();
+            long nowMs = _sessionManager.ServerTimeMilliseconds;
+            float stepS = 1f / _tickRateHz;
+            if (_lastUpdateTimeMs < 0)
+            {
+                UpdateCars(nowMs, stepS);
+            }
+            else
+            {
+                // With nobody connected AssettoServer's main loop sleeps 500 ms between rounds, so
+                // ticks come at ~2 Hz. The policy is trained on 48 - 65 ms steps; one 200 ms step
+                // spins it at slow corners. A long tick is stepped in full in steps of about one
+                // server tick (up to PolicyCatchUpSeconds), so the bots drive as trained whether or
+                // not anyone is on.
+                float elapsedS = Math.Max(0f, (nowMs - _lastUpdateTimeMs) / 1000f);
+                float catchUpS = _configuration.PolicyCatchUpSeconds;
+                if (catchUpS > 0f && elapsedS > 1.5f * stepS)
+                {
+                    elapsedS = Math.Min(elapsedS, catchUpS);
+                    int steps = Math.Max(1, (int)MathF.Ceiling(elapsedS / stepS));
+                    float dt = elapsedS / steps;
+                    for (int k = steps - 1; k >= 0; k--)
+                    {
+                        UpdateCars(nowMs - (long)(k * dt * 1000f), dt);
+                    }
+                }
+                else
+                {
+                    UpdateCars(nowMs, Math.Min(elapsedS, _configuration.MaxRealDtSeconds));
+                }
+            }
+            _lastUpdateTimeMs = nowMs;
             _botNames?.Update();
             _failedUpdates = 0;
         }
@@ -1028,7 +1064,8 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         }
     }
 
-    private void UpdateCars()
+    // One step of every bot, dt seconds long, ending at server time nowMs.
+    private void UpdateCars(long nowMs, float dt)
     {
         DriftPolicy? policy = _policy;
         TriangleGrid? collision = _collisionGrid;
@@ -1043,11 +1080,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         _tickCounter++;
         long tickStart = PluginTiming.Now();
 
-        long nowMs = _sessionManager.ServerTimeMilliseconds;
-        float dt = _lastUpdateTimeMs < 0
-            ? 1f / _tickRateHz
-            : Math.Clamp((nowMs - _lastUpdateTimeMs) / 1000f, 0f, _configuration.MaxRealDtSeconds);
-        _lastUpdateTimeMs = nowMs;
+        _pluginClockS += dt;
 
         HumanCarSample human = SampleHumanCar();
         _players?.Sample(_entryCarManager, nowMs);
@@ -1085,6 +1118,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         }
 
         _scorecard?.Tick(nowMs, players);
+        _telemetryThisTick = players > 0 || !_configuration.TelemetrySkipEmptyServer;
         FormTrains();
         HoldSpacing(policy, dt);
         if (_configuration.AvoidCars && policy.ReadsPace && policy.PaceIsFraction)
@@ -1140,7 +1174,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         // still log the human car, so a calibration drive near the pits is not lost. SessionId
         // 255 marks a row with no AI car in it.
         DriftTelemetry? telemetry = _telemetry;
-        if (aiCarsUpdated == 0 && human.SessionId >= 0 && telemetry != null)
+        if (aiCarsUpdated == 0 && human.SessionId >= 0 && telemetry != null && _telemetryThisTick)
         {
             var row = new DriftTelemetryRow
             {
@@ -1321,7 +1355,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
                     && _leadTracks.TryGetValue(state.ChaseLeadId, out LeadTrack? lead) && lead.Count > 0)
                 {
                     float arc = _lapArc[segmentA] + segmentT * Vector3.Distance(_spline.Points[segmentA].Position, _spline.Points[segmentB].Position);
-                    float leadAgeS = (_sessionManager.ServerTimeMilliseconds - _chaseEpochMs) / 1000f - lead.Latest.TimeS;
+                    float leadAgeS = (float)_pluginClockS - lead.Latest.TimeS;
                     ChaseInputs.Fill(_observation, lead, position.X, position.Z, heading, arc, crossTrackError,
                         firstTick ? 0f : (state.OwnSpeed ?? 0f), _lapLength, dt, Math.Clamp(leadAgeS + ChaseLeadLatencyS, 0.04f, 0.2f),
                         ChaseInputs.AskInput(state.Style.ChaseGapMeters), ref state.ChaseLastGap);
@@ -1615,7 +1649,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
             row.PolicySteerAction = steerAction;
             row.PolicySpeedAction = speedAction;
             row.PolicyBrakeAction = brakeAction;
-            if (_telemetry != null && _configuration.LogLearnedPolicyObservations)
+            if (_telemetry != null && _telemetryThisTick && _configuration.LogLearnedPolicyObservations)
             {
                 long formatStart = PluginTiming.Now();
                 row.PolicyObservation = DriftPolicy.FormatObservation(_observation);
@@ -1804,7 +1838,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
             row.SlipAngle, row.WallPushOutM, row.WrongWayRecovering, state.ScoreChaseGap, state.ChaseLeadIsBot, state.AvoidShare);
         state.ScoreChaseGap = float.NaN;
 
-        if (_telemetry != null)
+        if (_telemetry != null && _telemetryThisTick)
         {
             row.PosX = position.X;
             row.PosY = position.Y;
@@ -2748,7 +2782,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
         finally
         {
             DriftTelemetry? telemetry = _telemetry;
-            if (telemetry != null)
+            if (telemetry != null && _telemetryThisTick)
             {
                 var status = follower.Status;
                 float heading = status.Rotation.X + MathF.PI / 2f;
@@ -3543,12 +3577,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
     private void RecordLeadTrack(byte id, Vector3 position, Vector3 velocity3, float yawRotation, float wheelAngle,
         float gas, bool brake, int point)
     {
-        long nowMs = _sessionManager.ServerTimeMilliseconds;
-        if (_chaseEpochMs < 0)
-        {
-            _chaseEpochMs = nowMs;
-        }
-        float timeS = (nowMs - _chaseEpochMs) / 1000f;
+        float timeS = (float)_pluginClockS;
         if (!_leadTracks.TryGetValue(id, out LeadTrack? track))
         {
             track = new LeadTrack();

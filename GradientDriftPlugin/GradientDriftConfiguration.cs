@@ -200,6 +200,10 @@ public class GradientDriftConfiguration
     // player; 0 = no limit). It also stops, with a line in the log, if writing it fails.
     public float TelemetryMaxFileMegabytes { get; set; } = 500f;
 
+    // No telemetry rows while no player is on (an empty server logged ~2 GB a night of bots alone).
+    // Off: log every tick, players or not (for overnight bot diagnosis).
+    public bool TelemetrySkipEmptyServer { get; set; } = true;
+
     // Adds the network's inputs to every row (about 330 bytes). Both tools need them.
     public bool LogLearnedPolicyObservations { get; set; } = true;
 
@@ -490,6 +494,11 @@ public class GradientDriftConfiguration
     // than MaxRealDtSeconds is treated as that long.
     public float MaxLateralDynamicsSubStepSeconds { get; set; } = 0.05f;
     public float MaxRealDtSeconds { get; set; } = 0.2f;
+
+    // A server tick longer than 1.5 of the server's own tick (AssettoServer sleeps 500 ms per round
+    // while nobody is connected) is stepped in full, in steps of about one server tick, up to this
+    // many seconds; a longer one counts as this long. 0 = off: one step of at most MaxRealDtSeconds.
+    public float PolicyCatchUpSeconds { get; set; } = 1.0f;
 
     // ---- The racing line --------------------------------------------------------------------
 
