@@ -7,6 +7,33 @@ when releasing.
 
 ## Unreleased
 
+### What this release is about
+
+- **Cleaner driving.** Walls now touch the bot's whole body, sized from its collider, so noses and
+  tails stay out of guard rails. A bot that spins and stops at full lock no longer sits still with
+  the throttle on, and a bot that hasn't moved in `StuckResetSeconds` is put back on the line. On an
+  empty server the bots are stepped the way they were trained, so they stop spinning in slow corners.
+  The drift line no longer adds bends the racing line does not have.
+- **Tighter tandems.** Lead cars are timed on the plugin's own clock, so a bot chasing a bot on a
+  quiet server no longer hangs back 15 m. Gaps to players and in `AvoidCars` are measured between car
+  bodies, as the chase gap already was. On a test server, `ChaseGapMeters: 1`,
+  `ChaseTimeGapSeconds: 0.1`, `ChasePaceMaxPercent: 130` with `AdaptToPlayers: false` brought bots to
+  about 4.9 m behind a player (median, was 7.4 m).
+- **Avoiding other cars** (untested on a server). `AvoidCars` (off by default) slows a bot for a
+  car it would run into, players and bots alike, without touching tandems.
+- **Driving styles.** Four style dials (angle, swing, commit, smooth) set how a bot drifts, for all
+  bots or per bot (`BotStyle*`, `BotStyles`). `smooth` works with any policy; the others need a policy
+  trained with the dials.
+- **Scoring for players.** Players' runs are scored through the track's drift zones or in a freestyle
+  arcade mode, with a HUD, chat lines, `/zones` and `/top`, and a per-server leaderboard. Zones are
+  painted on the road for players with Custom Shaders Patch, and setup has a zone editor.
+- **Learning from players.** `RecordPlayers` (off by default; untested with other players online)
+  records every player's car under a hashed ID. The trainer can fine-tune a policy without losing
+  its drift (rehearsal, an anchor to the starting policy, and a value warm-up), ask for chase gaps in
+  recorded drivers' proportions, and draw hard chase leads a set share of the time.
+
+### Changes
+
 - Bots on an empty server drive as trained: with nobody connected AssettoServer ticks about twice a
   second, and the plugin stepped the bots by one capped 0.2 s step, where the policy is trained on
   48 - 65 ms steps. At slow corners they spun on 44 - 77% of passes (none with a player on). A long tick
@@ -185,6 +212,9 @@ when releasing.
   from its `collider.kn5` and checked every 0.5 m round its edge (`BodyWallContact`, on by default).
   Before, six short pins around the direction of travel, with none straight ahead or behind, let a
   bumper into a rail by up to a metre. Run setup again to write each car's body size into its car file.
+- Trainer: fine-tuning keeps the starting policy's drift. Episodes rehearse the old tasks in groups,
+  an anchor term keeps the policy near where it started on them, and the value warm-up leaves the
+  actor alone (also with `--resume`). `drive_report.py --seed` picks the drive's seed.
 - `drive_report.py` grades style dial settings: give a policy as `policy.json@angle,swing,commit,smooth`
   to drive it with those dials fixed, beside a baseline in one table; a new `angle` column shows the
   median rear slip angle while sliding.
