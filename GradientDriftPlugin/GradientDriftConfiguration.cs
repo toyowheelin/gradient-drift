@@ -171,24 +171,6 @@ public class GradientDriftConfiguration
     //       Skill: 0.6
     public List<BotStyleEntry> BotStyles { get; set; } = new();
 
-    // Retired in v0.3.0 (bots form trains by chasing each other: ChasePlayers, ChaseBots). Still
-    // accepted so an older extra_cfg.yml starts; the plugin sets TrainSize back to 1 at start, so the
-    // replaying followers (TandemTrains.cs) never form. This and the Tandem* settings below go with
-    // that code in a later release.
-    public int TrainSize { get; set; } = 1;
-
-    // Seconds behind the car in front, per place in the train (0.35 is a little over a car length
-    // at drift speed), varied by up to this share either way, slowly and differently for each car.
-    public float TandemGapSeconds { get; set; } = 0.35f;
-    public float TandemGapVariation { get; set; } = 0.25f;
-
-    // Never closer than this to the car in front, nose to nose (a car is about 4.4 m long).
-    public float TandemMinGapMeters { get; set; } = 4.8f;
-
-    // How far a follower sits to one side of the lead's line at most; it wanders between about a
-    // fifth of this and all of it, on a side of its own.
-    public float TandemLateralOffsetMeters { get; set; } = 0.6f;
-
     // ---- Telemetry ----------------------------------------------------------------------
 
     // Writes drift_physics_telemetry_<date>_<time>.csv (one row per AI car per tick, a new file
@@ -494,6 +476,11 @@ public class GradientDriftConfiguration
     // than MaxRealDtSeconds is treated as that long.
     public float MaxLateralDynamicsSubStepSeconds { get; set; } = 0.05f;
     public float MaxRealDtSeconds { get; set; } = 0.2f;
+
+    // A server tick longer than 1.5 of the server's own tick (AssettoServer sleeps 500 ms per round
+    // while nobody is connected) is stepped in full, in steps of about one server tick, up to this
+    // many seconds; a longer one counts as this long. 0 = off: one step of at most MaxRealDtSeconds.
+    public float PolicyCatchUpSeconds { get; set; } = 1.0f;
 
     // ---- The racing line --------------------------------------------------------------------
 

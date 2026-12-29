@@ -42,7 +42,7 @@ internal sealed class BotScorecard
 
     private sealed class Bot
     {
-        public double Seconds, WaitingSeconds, HeldSeconds, InvalidSeconds, FollowingSeconds;
+        public double Seconds, WaitingSeconds, HeldSeconds, InvalidSeconds;
         public double MovingSeconds, SlideSeconds, SpinSeconds, SlideSlipSum, WallSeconds, DistanceM;
         public int WallHits, BotHits, PlayerHits, WrongWays, Takeovers, Stuck;
         public int ChaseBotHits, ChasePlayerHits;
@@ -153,21 +153,6 @@ internal sealed class BotScorecard
                 return;
             }
             For(sessionId).Takeovers++;
-        }
-    }
-
-    // A train follower replaying its lead (TrainSize): counted, not graded.
-    public void Following(byte sessionId, float dt)
-    {
-        lock (_lock)
-        {
-            if (!_counting)
-            {
-                return;
-            }
-            Bot bot = For(sessionId);
-            bot.Seconds += dt;
-            bot.FollowingSeconds += dt;
         }
     }
 
@@ -317,14 +302,13 @@ internal sealed class BotScorecard
 
     private Dictionary<string, object?> Numbers(string name, Bot b)
     {
-        double hours = (b.Seconds - b.WaitingSeconds - b.HeldSeconds - b.FollowingSeconds) / 3600.0;
+        double hours = (b.Seconds - b.WaitingSeconds - b.HeldSeconds) / 3600.0;
         double stock = b.WaitingSeconds + b.HeldSeconds + b.InvalidSeconds;
         return new Dictionary<string, object?>
         {
             ["bot"] = name,
             ["minutes"] = Math.Round(b.Seconds / 60, 2),
             ["driven_minutes"] = Math.Round(hours * 60, 2),
-            ["following_minutes"] = Math.Round(b.FollowingSeconds / 60, 2),
             ["km"] = Math.Round(b.DistanceM / 1000, 2),
             ["kmh"] = Math.Round(b.MovingSeconds > 0 ? b.DistanceM / b.MovingSeconds * 3.6 : 0, 1),
             ["slide"] = Math.Round(Share(b.SlideSeconds, b.MovingSeconds), 3),
@@ -344,7 +328,7 @@ internal sealed class BotScorecard
             ["in_band"] = Math.Round(Share(b.InBandSeconds, b.ChaseSeconds), 3),
             ["chase_hits"] = b.ChaseBotHits + b.ChasePlayerHits,
             ["avoid"] = Math.Round(Share(b.AvoidSeconds, b.Seconds), 3),
-            ["stock"] = Math.Round(Share(stock, b.Seconds - b.FollowingSeconds), 3),
+            ["stock"] = Math.Round(Share(stock, b.Seconds), 3),
             ["stock_waiting_s"] = Math.Round(b.WaitingSeconds, 1),
             ["stock_held_s"] = Math.Round(b.HeldSeconds, 1),
             ["bad_output_s"] = Math.Round(b.InvalidSeconds, 1),
@@ -360,7 +344,7 @@ internal sealed class BotScorecard
         foreach (Bot b in _bots.Values)
         {
             all.Seconds += b.Seconds; all.WaitingSeconds += b.WaitingSeconds; all.HeldSeconds += b.HeldSeconds;
-            all.InvalidSeconds += b.InvalidSeconds; all.FollowingSeconds += b.FollowingSeconds;
+            all.InvalidSeconds += b.InvalidSeconds;
             all.MovingSeconds += b.MovingSeconds; all.SlideSeconds += b.SlideSeconds; all.SpinSeconds += b.SpinSeconds;
             all.SlideSlipSum += b.SlideSlipSum; all.WallSeconds += b.WallSeconds; all.DistanceM += b.DistanceM;
             all.WallHits += b.WallHits; all.PlayerHits += b.PlayerHits; all.WrongWays += b.WrongWays;

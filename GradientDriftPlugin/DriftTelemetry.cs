@@ -64,13 +64,6 @@ internal struct DriftTelemetryRow
     public float PaceOver;                 // the pace error input this tick (GradientDriftPlugin.UpdatePaceOver); 0 = none
     public float AvoidShare;               // AvoidCars: the share of its speed the bot slows to for another car; 1 = none
     public int ChaseLeadId;                // ChasePlayers: the session id of the car this bot chases; -1 = none
-
-    // A tandem-train follower's row (TrainSize > 1); FollowLeadId -1 on every other row.
-    public int FollowLeadId;               // the lead's session id
-    public int FollowPlace;                // 1 = right behind the lead
-    public float FollowDelayMs;            // how far behind the lead's replay it is; -1 = not following this tick
-    public float FollowGapM;               // straight-line distance to the car in front
-    public float FollowOffsetM;            // sideways from the lead's line, signed (each follower keeps to its own side)
 }
 
 // What a connected human's client is sending for its own car, as received. SessionId is -1
@@ -113,7 +106,7 @@ internal sealed class DriftTelemetry : IDisposable
         "HumanEngineRpm,HumanGearByte,HumanGasByte,HumanTyreFLByte,HumanTyreFRByte,HumanTyreRLByte,HumanTyreRRByte," +
         "SentVelocityY,SentPitch,SentRoll,SentStatusFlag," +
         "HumanPosY,HumanVelocityY,HumanPitch,HumanRoll,HumanStatusFlag,HumanPerformanceDelta," +
-        "RearSlidingGrip,GapAheadM,FollowLeadId,FollowPlace,FollowDelayMs,FollowGapM,FollowOffsetM," +
+        "RearSlidingGrip,GapAheadM," +
         "PolicyBrakeAction,Pace,PaceOver,AvoidShare,ChaseLeadId";
 
     private const float RadToDeg = 180f / MathF.PI;
@@ -227,11 +220,6 @@ internal sealed class DriftTelemetry : IDisposable
 
         Number(line, row.RearSlidingGrip, "F3");
         Number(line, row.GapAheadM, "F1");
-        Integer(line, row.FollowLeadId);
-        Integer(line, row.FollowPlace);
-        Number(line, row.FollowDelayMs, "F0");
-        Number(line, row.FollowGapM, "F2");
-        Number(line, row.FollowOffsetM, "F2");
         Number(line, row.PolicyBrakeAction, "F4");
         Number(line, row.Pace, "F4");
         Number(line, row.PaceOver, "F4");

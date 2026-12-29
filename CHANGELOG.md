@@ -7,13 +7,22 @@ when releasing.
 
 ## Unreleased
 
+- Bots on an empty server drive as trained: with nobody connected AssettoServer ticks about twice a
+  second, and the plugin stepped the bots by one capped 0.2 s step, where the policy is trained on
+  48 - 65 ms steps. At slow corners they spun on 44 - 77% of passes (none with a player on). A long tick
+  is now stepped in full in steps of about one usual tick. New plugin setting `PolicyCatchUpSeconds`
+  (1 s; 0 = the old single step).
 - Bots chasing bots on a slow server: lead cars are now timed on the plugin's own clock (the time it
   steps cars by) instead of the server clock. An empty server ticks about twice a second and each step is
   capped, so a lead bot read about 40% of its real speed and its chaser held back 15 m. Chases with a
   player on (full tick rate) are unchanged.
 - New plugin setting `TelemetrySkipEmptyServer` (on by default): no telemetry rows while no player is on.
   An empty server used to fill the telemetry file overnight with bots alone.
-- New plugin setting `AvoidCars` (off by default): a bot slows for a car it would run into within
+- Gaps measured between car bodies (not yet tested on a server): `LeadPlayers` now measures a player close behind (within 20 m) from
+  the bot's rear or side to the player's nose or nearest corner, slide angle included, instead of along
+  the line less a car length; `AvoidCars` places each outline where the chase gap does (0.15 m behind
+  the car's position).
+- New plugin setting `AvoidCars` (off by default; not yet tested on a server): a bot slows for a car it would run into within
   `AvoidHorizonSeconds` (1.2 s), bots and players alike, moving or stopped, by a velocity-obstacle
   test in the racing line's frame (after ORCA). Only the car behind yields, and a bot's own chase lead
   is left to the chase, so tandems are untouched. Pace is the only lever (no steering), held no lower
@@ -36,13 +45,16 @@ when releasing.
   Bots used to sit 20 - 70 s at a few corner exits on some tracks, many times an hour, until they
   worked free.
 
+- Trainer: `--curated-leads SHARE` draws chase leads from a curated mix: leads that drive far off
+  the line, brake a lot or steer busily (where most chase hits came from) get only that share of the
+  chase episodes. `chase_report.py --by-lead` marks those leads.
 - Drift line: the moved AI line no longer adds bends the racing line does not have (tighter than
   80 m turning the other way, or on a straight). Where the zones sit far from the racing line, the
   line used to swing across the road between zones and wobble through long corners, and on a server
   the bots fell out of their drifts there and hit more walls. It also keeps 3 m from either edge where
   it can. Tracks whose zones are near the racing line come out the same.
 
-- `RecordPlayers`: the plugin can record every connected player's car (as their game reports it)
+- `RecordPlayers` (not yet tested with other players online): the plugin can record every connected player's car (as their game reports it)
   into a compressed file per server start, for learning how people drift on your own server.
   Players appear only as a salted hash of their Steam ID. `tools/players_to_monitor.py` turns a file
   into the AI Car Monitor's format drift_rl reads. Off by default; `LogHumanCarForCalibration`
@@ -173,6 +185,20 @@ when releasing.
   from its `collider.kn5` and checked every 0.5 m round its edge (`BodyWallContact`, on by default).
   Before, six short pins around the direction of travel, with none straight ahead or behind, let a
   bumper into a rail by up to a metre. Run setup again to write each car's body size into its car file.
+- Trainer: fine-tuning keeps the starting policy's drift. Episodes rehearse the old tasks in groups,
+  an anchor term keeps the policy near where it started on them, and the value warm-up leaves the
+  actor alone (also with `--resume`). `drive_report.py --seed` picks the drive's seed.
+- `drive_report.py` grades style dial settings: give a policy as `policy.json@angle,swing,commit,smooth`
+  to drive it with those dials fixed, beside a baseline in one table; a new `angle` column shows the
+  median rear slip angle while sliding.
+- **Removed:** the code of the retired tandem trains (followers that replayed a lead car's path,
+  retired in v0.3.0), with its settings `TrainSize`, `TandemGapSeconds`, `TandemGapVariation`,
+  `TandemMinGapMeters` and `TandemLateralOffsetMeters`, the telemetry columns `FollowLeadId`,
+  `FollowPlace`, `FollowDelayMs`, `FollowGapM` and `FollowOffsetM`, the scorecard's
+  `following_minutes` and `drift_rl/tandem_report.py`. Bots drive as before: tandems come from bots
+  chasing players and each other (`ChasePlayers`, `ChaseBots`). AssettoServer stops at start on a
+  setting the plugin does not have, so run setup (it takes the five out) or delete them from
+  `extra_cfg.yml` before starting a server on this build.
 
 ## v0.3.1
 
