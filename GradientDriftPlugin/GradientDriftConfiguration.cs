@@ -126,7 +126,8 @@ public class GradientDriftConfiguration
 
     // THE STYLE DIALS, for a policy trained to follow them ("style_range" in the policy file; others
     // ignore these): how the bots drift, each -1 .. 1, 0 = the policy's own style. Picked from what
-    // tells players apart on public servers.
+    // tells players apart on public servers. Angle and Commit default to 1: the shipped policy (styles5)
+    // was graded and server-tested there (deeper and faster than at 0, as clean); 0 for its own style.
     //   BotStyleAngle   + a deeper drift angle, - a shallower one
     //   BotStyleSwing   + the angle runs deeper at the apex and shallower between corners, - one
     //                   angle throughout
@@ -135,9 +136,9 @@ public class GradientDriftConfiguration
     //                   policy), 0 and below as the policy steers
     // BotStyleDialSpread, 0 - 1: each bot's dials are drawn up to this much either side of these
     // (0 = every bot on the settings). Per bot: Angle, Swing, Commit, Smooth in BotStyles.
-    public float BotStyleAngle { get; set; } = 0f;
+    public float BotStyleAngle { get; set; } = 1f;
     public float BotStyleSwing { get; set; } = 0f;
-    public float BotStyleCommit { get; set; } = 0f;
+    public float BotStyleCommit { get; set; } = 1f;
     public float BotStyleSmooth { get; set; } = 0f;
     public float BotStyleDialSpread { get; set; } = 0f;
 
