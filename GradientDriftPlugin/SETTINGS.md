@@ -13,8 +13,12 @@ ChaseBots: false
 
 Every setting has a working default, so the block can hold only what you want to change. The setup
 program writes `EnablePlugins`, `EnableLearnedPolicy` and `BotPacePercent` for you, turns
-`HoldBotSpacing` back on for several bots, and takes the retired `TrainSize` out.
-Settings are read when the server starts: restart it after a change.
+`HoldBotSpacing` back on for several bots, and takes out the settings of the retired tandem trains (`TrainSize` and `Tandem*`, below).
+Settings are read when the server starts: restart it after a change. AssettoServer stops at start on
+a setting the plugin does not have, so take out any it no longer has (setup does this for you). The
+tandem-train settings `TrainSize`, `TandemGapSeconds`, `TandemGapVariation`, `TandemMinGapMeters` and
+`TandemLateralOffsetMeters` (followers replaying a lead car, retired in v0.3.0) are gone: bots form
+trains by chasing each other (`ChasePlayers` with `ChaseBots`).
 
 The settings come in two kinds:
 
@@ -48,7 +52,6 @@ The settings come in two kinds:
 
 | Setting | Default | What it does |
 |---|---|---|
-| `TrainSize`, `TandemGapSeconds`, `TandemGapVariation`, `TandemMinGapMeters`, `TandemLateralOffsetMeters` | | **Retired in v0.3.0.** Trains of followers replaying a lead car are gone: bots form trains by chasing each other, each driving itself (`ChasePlayers` with `ChaseBots`, below). The plugin still accepts these settings, so an old `extra_cfg.yml` starts, but ignores them (a `TrainSize` above 1 gets a warning in the log). Setup takes `TrainSize` out. |
 | `LeadPlayers` | `false` | A bot with a player chasing close behind waits for them: its own pace (`BotPacePercent`) with the player right on its tail, slowing to `BotPaceMinPercent` as they drop back to 40 m (within 20 m the gap is between the two car bodies, the bot's rear or side to the player's nose or nearest corner; further back, along the racing line less a car length). Further back, the bots space themselves as usual. Only for a policy that reads its pace (every current one). |
 | `ChasePlayers` | `true` | A bot chases a player who pulls in within `ChaseOptInMeters` (7.5 m, about 25 ft) in front of its nose, until the player gets `ChaseOptOutMeters` (40 m) ahead. Its pace comes from the Intelligent Driver Model, the standard car-following model of traffic simulation, aiming `ChaseGapMeters` behind the player and easing off early when it closes fast. Only for a policy that reads its pace (every current one). With a tandem policy (one trained to chase, as the shipped one is: with the car-ahead inputs, in one network or through an added residual network) the bot also sees the player, as in training: where they are, their gap between the car outlines, line, slip, steering, throttle and brake lights, and its pace takes in the player's acceleration and may drop to the chase floor the policy was trained with. A policy that reads its pace but was not trained to chase follows by pace alone, blind to the car ahead. On by default since v0.3.0; it does nothing for an older policy that doesn't read its pace. |
 | `ChaseGapMeters` | `2` | With `ChasePlayers`: the gap the chasing bot aims for behind the player, bumper to bumper, before the speed-dependent margin the model adds. With `ChaseTimeGapSeconds` it is the gap public drivers settle at behind each other (5.5 m at 50 km/h, measured with `drift_rl/crowd_fit.py`). |

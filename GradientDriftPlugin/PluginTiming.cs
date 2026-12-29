@@ -8,9 +8,9 @@ namespace GradientDriftPlugin;
 // interval. Stopwatch timestamps only - no allocation, a few tens of nanoseconds per reading.
 internal sealed class PluginTiming
 {
-    public enum Part { Network, Sensors, Telemetry, Followers, Count }
+    public enum Part { Network, Sensors, Telemetry, Count }
 
-    private static readonly string[] PartNames = { "network", "sensors", "telemetry", "followers" };
+    private static readonly string[] PartNames = { "network", "sensors", "telemetry" };
 
     private readonly long _intervalMs;
     private readonly long[] _partTicks = new long[(int)Part.Count];
@@ -18,7 +18,6 @@ internal sealed class PluginTiming
     private long _worstTicks;
     private long _tickCount;
     private long _policyCars;
-    private long _followerCars;
     private long _intervalStartMs = -1;
 
     public PluginTiming(float intervalSeconds)
@@ -41,7 +40,7 @@ internal sealed class PluginTiming
 
     // Once per tick, at its end: the whole tick's time since `start`, the cars it moved, and the
     // log line when the interval is up.
-    public void EndTick(long start, int policyCars, int followerCars, long serverTimeMs)
+    public void EndTick(long start, int policyCars, long serverTimeMs)
     {
         if (_intervalMs <= 0)
         {
@@ -52,7 +51,6 @@ internal sealed class PluginTiming
         _worstTicks = Math.Max(_worstTicks, elapsed);
         _tickCount++;
         _policyCars += policyCars;
-        _followerCars += followerCars;
         if (_intervalStartMs < 0)
         {
             _intervalStartMs = serverTimeMs;
@@ -78,9 +76,9 @@ internal sealed class PluginTiming
         }
         parts.Append("the rest ")
             .Append((Math.Max(0, _totalTicks - accounted) * toMs / ticks).ToString("F3", System.Globalization.CultureInfo.InvariantCulture));
-        Log.Information("GradientDrift timing, last {Seconds:F0} s: {Ticks} ticks with {PolicyCars:F1} policy-driven cars and {Followers:F1} followers on average; " +
+        Log.Information("GradientDrift timing, last {Seconds:F0} s: {Ticks} ticks with {PolicyCars:F1} policy-driven cars on average; " +
                         "{PerTick:F3} ms a tick ({Parts} ms), worst tick {Worst:F2} ms; {Core:F2}% of one CPU core",
-            spanMs / 1000.0, _tickCount, _policyCars / ticks, _followerCars / ticks, perTickMs, parts.ToString(),
+            spanMs / 1000.0, _tickCount, _policyCars / ticks, perTickMs, parts.ToString(),
             _worstTicks * toMs, 100.0 * _totalTicks * toMs / spanMs);
 
         Array.Clear(_partTicks);
@@ -88,7 +86,6 @@ internal sealed class PluginTiming
         _worstTicks = 0;
         _tickCount = 0;
         _policyCars = 0;
-        _followerCars = 0;
         _intervalStartMs = serverTimeMs;
     }
 }

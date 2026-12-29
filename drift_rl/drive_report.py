@@ -126,7 +126,7 @@ def telemetry(path):
     head = pd.read_csv(path, nrows=0).columns
     d = pd.read_csv(path, usecols=[c for c in cols + ['FollowLeadId', 'Pace'] if c in head], low_memory=False)
     d = d[d.PolicyActive.astype(str).str.lower().isin(('true', '1', '1.0'))]
-    if 'FollowLeadId' in d:
+    if 'FollowLeadId' in d:     # telemetry from before v0.3.0: drop tandem-train followers' rows
         d = d[d.FollowLeadId < 0]
     d = d.assign(bucket=(d.Pace * 20).round() / 20 if 'Pace' in d else 0.0)
     rows = {}

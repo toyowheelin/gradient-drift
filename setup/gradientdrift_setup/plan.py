@@ -27,6 +27,10 @@ SHIPPED_POLICIES = {
 # at all is taken out of extra_cfg.yml (AssettoServer stops at start on a setting the plugin's
 # configuration lacks); a renamed one keeps its value under the new name.
 RENAMED_SETTINGS = {}
+# Settings of the retired tandem trains (followers replaying a lead car; retired in v0.3.0, code
+# removed after v0.3.1): taken out of extra_cfg.yml whether or not setup can read the plugin build.
+RETIRED_TRAIN_SETTINGS = ('TrainSize', 'TandemGapSeconds', 'TandemGapVariation', 'TandemMinGapMeters',
+                          'TandemLateralOffsetMeters')
 # the files the plugin reads from the server's folder for its track (drift_rl/setup_track.py makes them)
 TRACK_FILES = ['{track}_triangles.csv.gz', '{track}_collision.csv.gz', '{track}_road_mesh.csv',
                '{track}_course_edges.csv', '{track}_pace_reference.csv', '{track}_collision_grip.csv.gz',
@@ -564,10 +568,11 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
         p.changes.append(Change(x, "spread the bots round the lap", 'HoldBotSpacing: false', 'HoldBotSpacing: true',
                                 op=('yaml_doc', PLUGIN_CONFIG_TAG, 'HoldBotSpacing', 'true')))
     # tandem trains of replaying followers are retired (v0.3.0): bots chase each other (ChaseBots)
-    if 'TrainSize' in config:
-        p.changes.append(Change(x, "take out TrainSize: replayed tandem trains are retired; bots form trains by "
-                                "chasing each other (ChasePlayers and ChaseBots)", f"TrainSize: {config['TrainSize']}", '',
-                                op=('yaml_doc_remove', PLUGIN_CONFIG_TAG, 'TrainSize')))
+    for key in RETIRED_TRAIN_SETTINGS:
+        if key in config:
+            p.changes.append(Change(x, f"take out {key}: replayed tandem trains are retired; bots form trains by "
+                                    "chasing each other (ChasePlayers and ChaseBots)", f"{key}: {config[key]}", '',
+                                    op=('yaml_doc_remove', PLUGIN_CONFIG_TAG, key)))
     if pace_percent is not None:
         if not paces:
             p.notes.append("the policy has no pace (it was trained without one): the bots' pace is not set")
@@ -651,7 +656,7 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
             p.notes.append("the plugin build has no features file, so setup could not check that it runs this policy")
     if known and server.plugin_config:
         for key, value in server.plugin_config.items():
-            if key in known:
+            if key in known or key in RETIRED_TRAIN_SETTINGS:
                 continue
             new_key = RENAMED_SETTINGS.get(key)
             if new_key and new_key in known:
