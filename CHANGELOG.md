@@ -7,6 +7,14 @@ when releasing.
 
 ## Unreleased
 
+- **New bot policy: styles5**, the first trained with the style dials (combo_all2 taught the dials, then
+  fine-tuned with the recipe that keeps the drift; 40,003,584 training ticks). `BotStyleAngle` and
+  `BotStyleCommit` now default to **1**, the setting it was graded and server-tested at: in the simulator
+  it drifts 1.5 - 3 deg deeper than combo_all2 on Drift Playground, Klutch Kickers and Spirit Peaks and is
+  as fast or faster, with as few swings, spins and wall hits; on Klutch Kickers its bots needed far fewer
+  stuck resets. `BotStyleSmooth` stays 0 (with this policy it doubled the swinging). Set the two dials to
+  0 for the policy's own style. Run setup to install it.
+
 - Bots on an empty server drive as trained: with nobody connected AssettoServer ticks about twice a
   second, and the plugin stepped the bots by one capped 0.2 s step, where the policy is trained on
   48 - 65 ms steps. At slow corners they spun on 44 - 77% of passes (none with a player on). A long tick
@@ -60,7 +68,7 @@ when releasing.
   into the AI Car Monitor's format drift_rl reads. Off by default; `LogHumanCarForCalibration`
   is unchanged.
 
-- Style dials (trainer and plugin; no policy trained with them yet): four new policy inputs, each
+- Style dials (trainer and plugin; the new shipped policy, styles5, is trained with them): four new policy inputs, each
   -1 to 1, for how a bot drifts: `angle` (deeper or shallower), `swing` (deeper at the apex and
   shallower between corners, or one angle throughout), `commit` (speed carried into corners) and
   `smooth` (calm or busy steering). They come from what tells players apart in recordings of public
