@@ -59,7 +59,7 @@ def load_telemetry(path):
     df = df.dropna(subset=['Tick', 'SessionId', 'SpawnCounter', 'PolicySpeedAction'])
     # SessionId 255: a row the plugin writes for the human car alone, when no AI car is out
     df = df[df.SessionId != 255]
-    # a tandem-train follower's row (FollowLeadId >= 0): it replays its lead, no policy of its own
+    # telemetry from before v0.3.0: a tandem-train follower's row (FollowLeadId >= 0) replays its lead, no policy of its own
     if 'FollowLeadId' in df.columns:
         df = df[~(df.FollowLeadId >= 0)]
     # The direct-only plugin writes a shorter file: the columns of the removed

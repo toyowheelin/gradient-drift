@@ -140,7 +140,7 @@ def world(tmp_path, tracks_dir, course_names):
         f'[CAR_0]\nMODEL={CAR}\nSKIN={SKIN}\nSPECTATOR_MODE=0\nDRIVERNAME=\nTEAM=\nGUID=\nBALLAST=0\nRESTRICTOR=0\n')
     (server / 'cfg' / 'extra_cfg.yml').write_text(
         'EnableAi: false\nEnablePlugins: []\nAiParams:\n  MaxPlayerCount: 0\n'
-        '--- !GradientDriftConfiguration\nNoSuchSetting: 3\n')
+        '--- !GradientDriftConfiguration\nNoSuchSetting: 3\nTrainSize: 3\nTandemGapSeconds: 0.4\n')
 
     plugin = tmp_path / 'plugin'
     plugin_build(str(plugin))
@@ -176,6 +176,8 @@ def test_setup_makes_a_server_ready_and_undo_puts_it_back(world):
     assert p.program.kind == 'assettoserver' and p.program.version == '0.0.54'
     whats = [c.what for c in p.changes]
     assert any('NoSuchSetting' in w for w in whats), 'the setting the build does not know is not taken out'
+    for retired in ('TrainSize', 'TandemGapSeconds'):
+        assert sum(retired in w for w in whats) == 1, f'the retired {retired} is not taken out once'
 
     apply_plan(p, log=lambda *_: None)
 
@@ -205,6 +207,7 @@ def test_setup_makes_a_server_ready_and_undo_puts_it_back(world):
     assert main['AiParams']['MaxPlayerCount'] == 1 and main['AiParams']['NamePrefix'] == 'TestBot'
     assert config['EnableLearnedPolicy'] is True and float(config['BotPacePercent']) == 90.0
     assert 'NoSuchSetting' not in config
+    assert 'TrainSize' not in config and 'TandemGapSeconds' not in config
 
     again = plan(world)
     assert again.ready, 'a second run still finds changes: ' + '; '.join(c.what for c in again.changes)

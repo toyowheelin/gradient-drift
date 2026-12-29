@@ -315,8 +315,10 @@ changed, and no bot is taken away.
   default); AssettoServer's own name for an AI car, `<NamePrefix> <slot number>` (`Traffic 16`),
   is what shows for a bot with no `DRIVERNAME` or with that setting off;
 - the plugin's own section with `EnableLearnedPolicy: true`, `BotPacePercent` when given, and
-  `HoldBotSpacing: true` where it was off and there are several bots. `TrainSize` (retired in
-  v0.3.0) is taken out.
+  `HoldBotSpacing: true` where it was off and there are several bots. The settings of the retired
+  tandem trains (`TrainSize`, `TandemGapSeconds`, `TandemGapVariation`, `TandemMinGapMeters`,
+  `TandemLateralOffsetMeters`) are taken out, as is any setting the plugin build does not have
+  (AssettoServer stops at start on one).
 
 **Made first when they are not there:** the track's data, into the track files folder (`tracks/`
 beside the packaged program, else the repository's `drift_rl/tracks`), never into the server; then,

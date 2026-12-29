@@ -191,6 +191,14 @@ when releasing.
 - `drive_report.py` grades style dial settings: give a policy as `policy.json@angle,swing,commit,smooth`
   to drive it with those dials fixed, beside a baseline in one table; a new `angle` column shows the
   median rear slip angle while sliding.
+- **Removed:** the code of the retired tandem trains (followers that replayed a lead car's path,
+  retired in v0.3.0), with its settings `TrainSize`, `TandemGapSeconds`, `TandemGapVariation`,
+  `TandemMinGapMeters` and `TandemLateralOffsetMeters`, the telemetry columns `FollowLeadId`,
+  `FollowPlace`, `FollowDelayMs`, `FollowGapM` and `FollowOffsetM`, the scorecard's
+  `following_minutes` and `drift_rl/tandem_report.py`. Bots drive as before: tandems come from bots
+  chasing players and each other (`ChasePlayers`, `ChaseBots`). AssettoServer stops at start on a
+  setting the plugin does not have, so run setup (it takes the five out) or delete them from
+  `extra_cfg.yml` before starting a server on this build.
 
 ## v0.3.1
 
