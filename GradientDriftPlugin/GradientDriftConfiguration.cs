@@ -65,20 +65,20 @@ public class GradientDriftConfiguration
     // bot's nose is chased until they get ChaseOptOutMeters ahead. The bot's pace comes from the
     // Intelligent Driver Model, aiming ChaseGapMeters behind them. A policy that reads its pace only.
     public bool ChasePlayers { get; set; } = true;
-    public float ChaseGapMeters { get; set; } = 2f;
-    // How far ahead of a bot's nose a player is taken up (about 25 ft by default, the owner's opt-in),
+    public float ChaseGapMeters { get; set; } = 1f;
+    // How far ahead of a bot's nose a player is taken up (about 65 ft by default),
     // and how far ahead they get before it gives up, metres along the line.
-    public float ChaseOptInMeters { get; set; } = 7.5f;
+    public float ChaseOptInMeters { get; set; } = 20f;
     public float ChaseOptOutMeters { get; set; } = 40f;
     // The model's time gap (drift_env chase_time_gap_blind_s: a player's plan is unknown), how far
     // ahead its acceleration becomes the pace asked (chase_response_s), and the top of that pace as
     // a percentage of the policy's top pace (chase_pace_max): a chaser needs some speed over the
-    // player's to catch up. ChaseGapMeters and ChaseTimeGapSeconds are the gap public drivers settle
-    // at behind each other (drift_rl/crowd_fit.py on AI Car Monitor recordings of Drift Playground
-    // and Klutch Kickers: 2.0 m + 0.25 s x speed, 5.5 m at 50 km/h).
-    public float ChaseTimeGapSeconds { get; set; } = 0.25f;
+    // player's to catch up. Bots settle a few metres behind what is asked: asking for the gap public
+    // drivers settle at (2.0 m + 0.25 s x speed, drift_rl/crowd_fit.py) left them further back than
+    // people sit (about 4 m), so the defaults ask for less (HISTORY.md rows 53 and 58).
+    public float ChaseTimeGapSeconds { get; set; } = 0.1f;
     public float ChaseResponseSeconds { get; set; } = 0.6f;
-    public float ChasePaceMaxPercent { get; set; } = 110f;
+    public float ChasePaceMaxPercent { get; set; } = 130f;
 
     // With ChasePlayers, every car (player or bot) has at most one bot chasing it: a second bot
     // that comes up behind waits at its usual pace or, with ChaseBots, chases the chaser. ChaseBots:

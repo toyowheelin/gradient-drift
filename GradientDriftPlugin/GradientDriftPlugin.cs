@@ -82,7 +82,7 @@ public class GradientDriftPlugin : BackgroundService, IAssettoServerAutostart
     private const float CarLengthMeters = 4.5f;
 
     // ChasePlayers: a bot chases a player who pulls in within ChaseOptInMeters of its nose (default
-    // about 25 ft, the owner's opt-in), until they are ChaseOptOutMeters ahead. Its pace comes from the
+    // about 65 ft), until they are ChaseOptOutMeters ahead. Its pace comes from the
     // Intelligent Driver Model (Treiber, Hennecke, Helbing 2000), the standard car-following law of
     // traffic simulation, with the constants drift_env trains with (IDM_*): desired gap
     // s* = ChaseGapMeters + v * ChaseTimeGapSeconds + v * dv / (2 sqrt(IdmAccel * IdmBrake)), the
