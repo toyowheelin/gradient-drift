@@ -361,6 +361,17 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
     to_make = [m for m in missing if not m.endswith('_pace_reference.csv')     # training makes that one
                and (surface_grip or not m.endswith('_collision_grip.csv.gz'))
                and not m.endswith(PAINT_ONLY_TRACK_FILES)]
+    # a server that has its track files but an older pace reference, and no track data here to work the
+    # new one out from (a fresh download beside a server an earlier one set up): the data is made
+    # again, and every file with it, since a new one's line and points need not match the server's
+    if (inputs > 54 and f'{server.track}_pace_reference.csv' in missing
+            and not os.path.exists(os.path.join(home, server.track, f'{server.track}_fast_lane.ai'))):
+        to_make = [name for name in (pattern.format(track=server.track) for pattern in TRACK_FILES)
+                   if not name.endswith(('_pace_reference.csv',) + PAINT_ONLY_TRACK_FILES)
+                   and (surface_grip or not name.endswith('_collision_grip.csv.gz')
+                        or os.path.exists(server.data_path(name)))]
+        if os.path.exists(server.data_path(f'{server.track}_course_zones.csv')):
+            missing.append(f'{server.track}_course_zones.csv')
     needs_line = (t is not None and t.exists and t.ai_points < 2 and bool(t.recorded or t.sides)
                   and not os.path.exists(os.path.join(server.folder, rel_ai)))
     if t is not None and t.exists and (t.ai_points >= 2 or t.recorded or t.sides) and (to_make or needs_line):
@@ -369,6 +380,7 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
                                 "rebuilt down the middle of the road if it needs it), course and zones; a few minutes",
                                 op=('track_data', t.folder, server.layout or '', home, server.track, rel_ai)))
         to_make += [m for m in missing if m.endswith(PAINT_ONLY_TRACK_FILES)]     # made along with the rest
+        p.changes = [c for c in p.changes if c.file not in to_make]       # not the older copies
         for name in to_make:
             p.changes.append(Change(name, "copy the track's data for the plugin (made above)",
                                     op=('copy', os.path.join(home, server.track, name), name)))

@@ -344,3 +344,32 @@ def test_a_drift_line_gets_its_own_pace_reference(world):
     assert os.path.exists(os.path.join(data, track, pace))
     with open(os.path.join(data, track, pace), 'rb') as a, open(os.path.join(server, pace), 'rb') as b:
         assert a.read() == b.read()
+
+
+def test_an_older_server_is_updated_without_its_track_data(world, tmp_path):
+    """A fresh download beside a server an earlier release set up: its pace reference is an earlier
+    model's and there is no track data to work a new one out from, so setup makes the track's data
+    again and copies all of it, instead of stopping."""
+    from gradientdrift_setup.apply import apply_plan
+    server, game, plugin, _, track = world
+    apply_plan(plan(world), log=lambda *_: None)
+    pace = os.path.join(server, f'{track}_pace_reference.csv')
+    with open(pace) as f:
+        text = f.read()
+    assert 'pace_model 4' in text
+    with open(pace, 'w') as f:
+        f.write(text.replace('pace_model 4', 'pace_model 3'))
+    zones = f'{track}_course_zones.csv'
+    fresh = tmp_path / 'fresh_tracks'
+    fresh.mkdir()
+    for zones_there in (True, False):
+        if not zones_there:
+            os.remove(os.path.join(server, zones))
+        p = plan((server, game, plugin, str(fresh), track))
+        assert not p.blockers, p.blockers
+        ops = [c.op[0] for c in p.changes]
+        assert ops.count('track_data') == 1 and ops.count('pace_reference') == 1, ops
+        copied = [c.file for c in p.changes if c.op[0] == 'copy']
+        for kind in ('triangles.csv.gz', 'collision.csv.gz', 'collision_grip.csv.gz', 'road_mesh.csv',
+                     'course_edges.csv', 'course_zones.csv'):
+            assert copied.count(f'{track}_{kind}') == 1, f'{kind} is not copied once: {copied}'

@@ -7,210 +7,152 @@ when releasing.
 
 ## Unreleased
 
-- **New bot policy: styles5**, the first trained with the style dials (combo_all2 taught the dials, then
-  fine-tuned with the recipe that keeps the drift; 40,003,584 training ticks). `BotStyleAngle` and
-  `BotStyleCommit` now default to **1**, the setting it was graded and server-tested at: in the simulator
-  it drifts 1.5 - 3 deg deeper than combo_all2 on Drift Playground, Klutch Kickers and Spirit Peaks and is
-  as fast or faster, with as few swings, spins and wall hits; on Klutch Kickers its bots needed far fewer
-  stuck resets. `BotStyleSmooth` stays 0 (with this policy it doubled the swinging). Set the two dials to
-  0 for the policy's own style. Run setup to install it.
+Nothing yet.
 
-- **Bots chase closer, and join from further back.** New defaults: `ChaseGapMeters` 1 (was 2),
-  `ChaseTimeGapSeconds` 0.1 (was 0.2), `ChasePaceMaxPercent` 130 (was 110) and `ChaseOptInMeters` 20
-  (was 7.5). On a server bots followed a player at 4.9 - 5.5 m (median, body to body); people follow each
-  other at about 4 m. Settings already in your `extra_cfg.yml` are kept. For the old behaviour, set the
-  old values.
+## v0.4.0
 
-- Bots on an empty server drive as trained: with nobody connected AssettoServer ticks about twice a
-  second, and the plugin stepped the bots by one capped 0.2 s step, where the policy is trained on
-  48 - 65 ms steps. At slow corners they spun on 44 - 77% of passes (none with a player on). A long tick
-  is now stepped in full in steps of about one usual tick. New plugin setting `PolicyCatchUpSeconds`
-  (1 s; 0 = the old single step).
-- Bots chasing bots on a slow server: lead cars are now timed on the plugin's own clock (the time it
-  steps cars by) instead of the server clock. An empty server ticks about twice a second and each step is
-  capped, so a lead bot read about 40% of its real speed and its chaser held back 15 m. Chases with a
-  player on (full tick rate) are unchanged.
-- New plugin setting `TelemetrySkipEmptyServer` (on by default): no telemetry rows while no player is on.
-  An empty server used to fill the telemetry file overnight with bots alone.
-- Gaps measured between car bodies (not yet tested on a server): `LeadPlayers` now measures a player close behind (within 20 m) from
-  the bot's rear or side to the player's nose or nearest corner, slide angle included, instead of along
-  the line less a car length; `AvoidCars` places each outline where the chase gap does (0.15 m behind
-  the car's position).
-- New plugin setting `AvoidCars` (off by default; not yet tested on a server): a bot slows for a car it would run into within
-  `AvoidHorizonSeconds` (1.2 s), bots and players alike, moving or stopped, by a velocity-obstacle
-  test in the racing line's frame (after ORCA). Only the car behind yields, and a bot's own chase lead
-  is left to the chase, so tandems are untouched. Pace is the only lever (no steering), held no lower
-  than the policy's slowest chase pace. No retraining: any policy that reads pace. The scorecard now
-  splits out chase hits (a chaser touching the car it chases) and the share of time a bot slowed for
-  another car; telemetry logs `AvoidShare` and `ChaseLeadId`. New tool `drift_rl/car_contacts.py`
-  sorts car-on-car contacts in a telemetry file by how the cars met (from behind, side by side,
-  crossing).
-- Physics fix (plugin and simulator): a spun bot stopped at full steering lock no longer sits still
-  with the throttle on. The forward-speed model took the front tyres' slip from the full steering
-  angle even at a standstill, so their sideways force was at its peak and its rearward part matched
-  the rear wheels' push; the car stayed at 0 km/h until the policy unwound the lock below about 30 deg.
-  The steering's part of the front slip now scales with speed below `MinSlipAngleSpeedMs`, as the
-  sideways model already did. On servers this pinned bots for 5 - 10 s at a time at corner exits
-  where they had spun. Driving at speed is unchanged.
+New since v0.3.1: a new bot policy that drifts deeper and chases closer, drift zones painted on the
+road with scoring for players, and track data whose edges and AI line follow the real course. Bots
+also no longer sit stuck where they have spun, or drive through guard rails.
 
-- `StuckResetSeconds` (default 8 s): a bot that has spun or stalled and not moved 5 m in that time is
-  put back on the AI line where it is, rolling, and starts afresh, as training does with such a car.
-  It waits while a player is near (the server's spawn safety distance) or another bot is on the spot.
-  Bots used to sit 20 - 70 s at a few corner exits on some tracks, many times an hour, until they
-  worked free.
+### Upgrading
 
-- Trainer: `--curated-leads SHARE` draws chase leads from a curated mix: leads that drive far off
-  the line, brake a lot or steer busily (where most chase hits came from) get only that share of the
-  chase episodes. `chase_report.py --by-lead` marks those leads.
-- Drift line: the moved AI line no longer adds bends the racing line does not have (tighter than
-  80 m turning the other way, or on a straight). Where the zones sit far from the racing line, the
-  line used to swing across the road between zones and wobble through long corners, and on a server
-  the bots fell out of their drifts there and hit more walls. It also keeps 3 m from either edge where
-  it can. Tracks whose zones are near the racing line come out the same.
+- Stop the server, then run the new setup on it (`gradient-drift-setup apply <server>`), or
+  `export` again for a hosted server. It replaces the plugin and its policy (a policy of your
+  own too: the old file goes to the backup), writes the cars' body sizes into their car files and
+  takes out settings that no longer exist. `undo` puts back what it changed.
+- **Leave the old `tracks` folder behind.** Without it, setup makes the track's data again from the
+  game (a few minutes), which is what brings the new course edges, the drift line and the zones.
+  With an older `tracks` folder beside it, or in a repository clone with the track already in
+  `drift_rl/tracks`, setup keeps that older data: move the track's folder away first.
+- **`TrainSize` and the four `Tandem*` settings are gone** (see Removed). AssettoServer stops at
+  start on a setting the plugin does not have, so if you update the plugin by hand, delete them
+  from `extra_cfg.yml` first.
+- **Players will see new things, on by default:** the drift zones on the road and a drift HUD (with
+  Custom Shaders Patch), and a chat line for each scored run. `ShowZones: false` turns the paint off,
+  `ZoneHud: false` the HUD, `ZoneScoreChat: false` the chat lines and `ZoneScoring: false` all of
+  the scoring.
+- **Bots chase closer, from further back, by default.** For v0.3.1's behaviour set `ChaseGapMeters` 2,
+  `ChaseTimeGapSeconds` 0.2, `ChasePaceMaxPercent` 110 and `ChaseOptInMeters` 7.5. Values already
+  in your `extra_cfg.yml` are kept.
 
-- `RecordPlayers` (not yet tested with other players online): the plugin can record every connected player's car (as their game reports it)
-  into a compressed file per server start, for learning how people drift on your own server.
-  Players appear only as a salted hash of their Steam ID. `tools/players_to_monitor.py` turns a file
-  into the AI Car Monitor's format drift_rl reads. Off by default; `LogHumanCarForCalibration`
-  is unchanged.
+### How the bots drive
 
-- Style dials (trainer and plugin; the new shipped policy, styles5, is trained with them): four new policy inputs, each
-  -1 to 1, for how a bot drifts: `angle` (deeper or shallower), `swing` (deeper at the apex and
-  shallower between corners, or one angle throughout), `commit` (speed carried into corners) and
-  `smooth` (calm or busy steering). They come from what tells players apart in recordings of public
-  servers. `train_ppo_gpu.py --style-share` draws them per episode and moves what the reward asks for;
-  `style_report.py` checks a policy follows them. Plugin settings `BotStyleAngle`, `BotStyleSwing`,
-  `BotStyleCommit`, `BotStyleSmooth`, `BotStyleDialSpread` and per-bot `BotStyles` entries; a policy
-  without the dials ignores them, except `smooth`, which is a filter on the steering and works with
-  any policy (at 1 the tick-to-tick steering zigzag drops by about a third with the same drift). Older policies, history blocks included, still load, and
-  `--init-policy` / `--kickstart` widen or read them.
+- **New policy: styles5** (40,003,584 training ticks), in place of combo_all2. In the simulator it
+  drifts 1.5 - 3 degrees deeper on Drift Playground, Klutch Kickers and Spirit Peaks and is as fast
+  or faster, with as few swings, spins and wall hits. It has driven on servers at all three; on
+  Klutch Kickers its bots needed far fewer stuck resets.
+- **Style dials.** The new policy can be told how to drift: `BotStyleAngle` (deeper or shallower),
+  `BotStyleSwing` (deeper at the apex, or one angle throughout), `BotStyleCommit` (speed carried
+  into corners) and `BotStyleSmooth` (calm or busy steering), each -1 to 1. Angle and commit default
+  to 1, the setting the policy was graded and server-tested at; set them to 0 for its own style.
+  Leave smooth at 0 with this policy (it doubled the swinging). `BotStyleDialSpread` gives each bot
+  its own dials, and `BotStyles` entries set them bot by bot. An older policy ignores the dials,
+  except smooth, which filters the steering of any policy.
+- **Closer chases.** `ChaseGapMeters` is 1 (was 2), `ChaseTimeGapSeconds` 0.1 (was 0.2),
+  `ChasePaceMaxPercent` 130 (was 110) and `ChaseOptInMeters` 20 (was 7.5). On a server, bots followed
+  a player at a median of 4.9 - 5.5 m between bodies; people follow each other at about 4 m.
+- **The bots drive through the drift zones.** Setup now moves the AI line, which the bots follow, into
+  the track's zones: 3 m inside each zone's edge and 3 m from either road edge where it can, eased in
+  and out without adding bends the racing line does not have. In the simulator v0.3.1's policy went
+  from 0 to 8 - 14 of 40 for line on Spirit Peaks, 16 to 35 on Drift Playground and 24 to 26 on
+  Klutch Kickers, with a little more running off the course edge.
+- **Klutch Kickers is driven 9% faster**, at the pace of the public drivers recorded there. Drift
+  Playground and every other track keep their pace.
+- **`AvoidCars`** (off by default; not yet tested on a server). A bot slows for a car it would run into
+  within `AvoidHorizonSeconds` (1.2 s), bot or player, moving or stopped. Only the car behind yields,
+  it never steers away, and a chase's own lead is left to the chase.
+- `LeadPlayers` measures a player within 20 m behind from the bot's rear or side to the player's
+  nearest corner, slide angle included, instead of along the line less a car length (not yet tested
+  on a server).
 
-- Drift line: the AI line moves sideways at most 0.2 m per metre (a short zone far from the racing
-  line gets part of the move instead of a kink: Spirit Peaks' zone 8 had made a 9 m corner the track
-  check refused), each point's corner radius is worked out again for the moved line, and generated
-  courses' lines (version -1) can be moved too. Setup works out a new pace reference when it puts a
-  new AI line in the server; before, the server kept the old line's.
+### Fixed
 
-- Painted zone boxes are smooth curves. The course edge comes point by point, about 2 m apart, and
-  its curvature jumped from point to point, so on Klutch Kickers the boxes looked pieced together
-  from several bends. The plugin's paint and setup's zone editor now draw each box from its edge
-  smoothed along itself, as a curve with points every 0.5 m or less, and measure the depth square
-  to that curve. The edge moves in by up to about 0.3 m round a tight corner and never past the
-  painted line's inset. On Klutch the outline's curvature varies 5 to 10 times less.
-- The drift HUD shows speed in mph or km/h. It starts in the game's units where the player's CSP
-  says which, and a right click on the panel switches it (remembered on their PC).
-- Arcade drift scoring: `ZoneScoreMode: Arcade` scores players freestyle, with no zones (and no
-  zone paint), so it works on any track. A chain builds points every moment the car slides, from
-  angle x speed, times a combo that goes up with each transition and a bonus of up to x2 for
-  sliding close behind another car. Stopping sliding for 1.5 s banks the chain, and a spin or a
-  wall hit loses it. The HUD shows the chain, its multiplier and a tandem bar, with popups for
-  transitions and for banked and lost chains. Chat, `/zones`, `/top` and the board page show
-  chains too, and arcade chains keep their own board. `Zones` (the default) scores through the
-  zones as before.
-- Players' drift runs are scored through the track's zones, like a drift judge would: each zone
-  gets up to 100 for line (rear within 3 m of the zone's edge while sliding), angle and speed, a
-  tandem bonus for sliding close behind another car, 0 for a spin, and a run (first zone to last)
-  loses 5 for each wall hit. The server judges from the car status it already receives. Players
-  with Custom Shaders Patch get a HUD with live zone points, popups for each zone, spin, wall and
-  run, and the server's top five; everyone gets a chat line per run and `/zones` and `/top`. Each
-  server keeps its own runs in a SQLite file (`gradientdrift_zone_records.db`, the system's own
-  SQLite, no extra files). On by default (`ZoneScoring`, `ZoneHud`, `ZoneScoreChat`,
-  `ZoneRecordsFile`, `ZoneBoardSize`).
-- Setup has a zone editor: **Zones...** on its last page, or `gradient-drift-setup zones <server or
-  track>`. It shows a track's drift zones as yellow striped boxes on a map of the course; drag a
-  zone's ends, draw new ones, move one to the other edge, change its kind, delete, or put back the
-  automatic ones. Load a recording (AI Car Monitor, plugin telemetry or the game's recorder) to
-  see each driver's rear-axle path and how well it fills each zone. Saved zones are marked as
-  edited and kept (with their ends following the course) when setup or `build_zones.py` makes the
-  track's data again; `--replace` places them afresh. In a terminal the same with words
-  (`zones <track> help`), and `picture` draws the map as an SVG.
-- Zones follow a smoothed course edge: where an open corner's run-off made the edge jump out for a
-  few points or zigzag, `build_zones.py`, setup and the plugin's paint hold each side within 1 m of
-  its neighbours' median and average it over 5 points first (only ever pulling the edge in), so
-  automatic zones no longer land on spike tips and the painted boxes run smooth. The painted outer
-  line sits half its width inside the edge. Courses without spikes get the same zones as before.
-- The plugin paints the track's drift zones on the road for players with Custom Shaders Patch:
-  yellow boxes along the outside of the corners, closed at both ends, striped inside (sparser for a
-  touch-and-go area), sent as a CSP online script that uses CSP's track paint. On by default
-  (`ShowZones`; `ZoneColor`, `ZoneLineWidthMeters`, `ZoneStripeSpacingMeters`). Setup copies the
-  track's `<track>_course_zones.csv` to the server with its other files, and copies it again after
-  the zone editor changes it.
-- Course edges follow the white lines a track paints along its sides. Setup now writes each track's
-  painted-line meshes (`<track>_paint_lines.csv.gz`: scenery whose name says paint, line or stripe
-  and that is a strip under 0.4 m wide). `build_course.py` keeps the strips that lie on the road
-  and run at least 30 m along the racing line at least 4 m from it on average (a line the cars drive
-  along, like the one round Klutch Kickers' hairpin, is not the side), then puts each side's edge on the course side of
-  the line wherever the line is no more than 3 m past the edge it found before. The edge only
-  moves in, so tyre stacks inside the line still set it. Gaps of up to 10 m are bridged, and a
-  longer unpainted stretch keeps the old edge, blended in over 10 m. On Spirit Peaks the edges,
-  and with them the zones, move in by about 1 m (up to ~2 m) and sit on the white lines, except on
-  the unpainted main straight. Tracks without painted side lines are unchanged.
-- `drift_rl/zone_line.py` moves a course's AI line into its drift zones (3 m inside each zone's
-  edge, eased in and out), keeping the originals beside it and `--undo` to put them back. The bots
-  follow the AI line, so this puts them in the zones with no new policy: in the simulator the
-  shipped policy's line score goes from 0 to 8 - 14 of 40 on Spirit Peaks, 16 to 35 on Drift
-  Playground and 24 to 26 on Klutch Kickers, with a little more running off the course edge (at 2.5 m; on a test server 2.5 m touched walls and 3 m did not).
-  Track prep (`setup_track.py`, which setup runs for a new track) now builds this drift line itself
-  after the zones (`--drift-line off` keeps the AI line as it is); for track data made before, run
-  `zone_line.py` once, and again after editing the zones. Run setup afterwards to put the moved line in the server.
-- New `drift_rl/zone_report.py` measures how well policies fill each drift zone of a course
-  (share filled, where the rear axle runs against the zone's edge, where the AI line runs).
-- Course edges are one continuous curve where paving, ground or a wall sets them (not markers): a
-  running minimum over 5 points, then a running mean over 7, so they no longer step in and out
-  by up to a metre from point to point. Where the ground changes, the edge is now put on the
-  boundary itself rather than at the first sample past it (up to 0.25 m out). On Klutch Kickers
-  the zones' outer edges no longer reach the cement and sand beside the tarmac, and their kinks
-  of 20 - 30 degrees are gone.
-- Course edges also end where the track's model draws the ground as sand, grass or the photo
-  ground around the track, even when its surface key counts it as track. Setup now writes each
-  track's collision materials (`<track>_collision_material.csv.gz`), and `build_course.py` stops
-  an edge at a run of 0.75 m or more of such a material (sand, grass, dirt, gravel, mud, soil,
-  cement). Kerbs, rumble strips, other tarmac and whatever the racing line itself drives on stay
-  part of the course. On Klutch Kickers the edges now follow the visible tarmac, where before they
-  ran up to 2 m onto sand strips, cement aprons and painted grass.
-- Course edges (`drift_rl/build_course.py`, which setup runs for each track) no longer spike out
-  across open run-off or cross into a neighbouring stretch of the course. Each side is read along
-  three rays and the middle one kept, so one crack in the mesh or one gap in a wall no longer
-  makes a dip or a spike. An edge may not reach nearer another stretch of the line than its own
-  point, which covers the inside of tight corners and stretches side by side. It may also widen
-  only gradually along the line. Klutch Kickers' widest edge drops from 30 m to under 11 m, and
-  its zones go from 10 scraps on spike tips to 5 real corners. Setup remakes the edges the next
-  time it builds a track.
-- AI Car Monitor (`tools/ai_car_monitor.py`) records about 15 times less: every car 20 times a
-  second (was every frame), only the values the game really sends for another player's car (the
-  always-zero columns are gone), written straight to `.csv.gz`. A full server is ~1 MB a minute,
-  was ~15 MB. The crowd tools read the new files, and a recording cut short by a crash reads up
-  to its last few seconds.
-- Bots drift Klutch Kickers at the public drivers' pace: the pace reference (`pace_model 4`) is
-  scaled where public drivers have been recorded (`drift_rl/crowd_fit.py` on AI Car Monitor
-  recordings). Klutch Kickers goes up 9%; Drift Playground and every other track are unchanged.
-  Setup remakes an older pace reference.
-- Trainer: `--chase-gap-crowd FILE` asks for chase gaps in the public drivers' proportions.
-- Setup puts the AI line where AssettoServer 0.0.54 reads it on a track with layouts:
-  `content/tracks/<track>/ai/fast_lane.ai`. It used to go in the layout's own `ai` folder, which
-  0.0.54 never reads, so the server would not start ("No ai folder found").
-- Setup refuses a track whose model files are protected (every vertex moved, which the game's
-  Content Manager / Custom Shaders Patch undo on load): its ground came out as a crumpled sheet with
-  layers metres apart, and the bots climbed it into the air.
-- `FittedTireCorrection`, a policy-file setting (off by default): each axle's sideways force plus a correction fitted to Assetto Corsa recordings, so the bots' cars stop over-rotating at the end of a transition. A policy has to be trained with it before it changes anything.
-- Bots no longer put their nose or tail through guard rails. Walls now touch the car's body, sized
-  from its `collider.kn5` and checked every 0.5 m round its edge (`BodyWallContact`, on by default).
-  Before, six short pins around the direction of travel, with none straight ahead or behind, let a
-  bumper into a rail by up to a metre. Run setup again to write each car's body size into its car file.
-- Trainer: fine-tuning keeps the starting policy's drift. Episodes rehearse the old tasks in groups,
-  an anchor term keeps the policy near where it started on them, and the value warm-up leaves the
-  actor alone (also with `--resume`). `drive_report.py --seed` picks the drive's seed.
-- `drive_report.py` grades style dial settings: give a policy as `policy.json@angle,swing,commit,smooth`
-  to drive it with those dials fixed, beside a baseline in one table; a new `angle` column shows the
-  median rear slip angle while sliding.
-- **Removed:** the code of the retired tandem trains (followers that replayed a lead car's path,
-  retired in v0.3.0), with its settings `TrainSize`, `TandemGapSeconds`, `TandemGapVariation`,
-  `TandemMinGapMeters` and `TandemLateralOffsetMeters`, the telemetry columns `FollowLeadId`,
-  `FollowPlace`, `FollowDelayMs`, `FollowGapM` and `FollowOffsetM`, the scorecard's
-  `following_minutes` and `drift_rl/tandem_report.py`. Bots drive as before: tandems come from bots
-  chasing players and each other (`ChasePlayers`, `ChaseBots`). AssettoServer stops at start on a
-  setting the plugin does not have, so run setup (it takes the five out) or delete them from
-  `extra_cfg.yml` before starting a server on this build.
+- **Spun bots sat still at corner exits** for 5 - 10 s at a time, throttle on and steering at full
+  lock. The car model took the front tyres' push from the full steering angle even at a standstill, and
+  it cancelled the rear wheels'. Driving at speed is unchanged. As a safety net, a bot that has not
+  moved 5 m in `StuckResetSeconds` (8 s) is put back on the AI line, rolling, unless a player is near
+  or another bot is on the spot.
+- **Bots spun at slow corners on an empty server.** With nobody connected AssettoServer ticks about
+  twice a second, and the plugin moved the bots in single steps far longer than they are trained on.
+  Long ticks are now driven in steps of the usual length (`PolicyCatchUpSeconds`, 1 s; 0 for the old way).
+- **Bots chasing bots on an empty server held back 15 m**, because a lead bot read about 40% of its
+  real speed. Leads are now timed on the plugin's own clock. With a player on nothing changes.
+- **Bots put their nose or tail through guard rails**, by up to a metre. Walls now touch the car's
+  whole body, sized from its `collider.kn5` (`BodyWallContact`, on by default).
+- **Course edges** no longer spike out across run-off, cross into a neighbouring stretch or step in and
+  out from point to point. They end where the road does (at sand, grass or cement the track marks as
+  road) and follow the white lines a track paints along its sides.
+- **The server would not start on a track with layouts** ("No ai folder found"): setup put the AI line
+  in the layout's own folder, which AssettoServer 0.0.54 never reads.
+- **Setup stopped when updating a server without its track data.** A server set up by an earlier
+  release needs a new pace reference, and setup now makes the track's data again for it.
+- Setup refuses a track whose model files are protected. Its ground came out crumpled, and the bots
+  climbed it into the air.
+
+### Drift zones and scoring for players
+
+- **Painted zones** (`ShowZones`, on by default). Players with Custom Shaders Patch see the track's drift
+  zones as yellow boxes along the outside of the corners, striped inside. `ZoneColor`,
+  `ZoneLineWidthMeters` and `ZoneStripeSpacingMeters` change the look.
+- **Scored runs** (`ZoneScoring`, on by default). Each zone gives up to 100 for line, angle and speed, and
+  a tandem bonus for sliding close behind another car. A spin scores 0 for the zone and each wall
+  hit takes 5 off the run. The server judges from the car status it already receives.
+- **Drift HUD** (`ZoneHud`) for players with Custom Shaders Patch: live zone points, popups, their best and
+  the server's top five, with speed in mph or km/h (right click to switch).
+- **Leaderboard.** Everyone can type `/zones` and `/top`, and the server has a web page at
+  `/gradientdrift/leaderboard` (`ZoneBoardSize`). Each server keeps its own runs in a SQLite file
+  (`ZoneRecordsFile`).
+- **Arcade scoring** (`ZoneScoreMode: Arcade`) scores freestyle drifting on any track, no zones needed.
+  Points build with angle and speed, multiplied by a combo that grows with each transition and by up
+  to 2 for sliding close behind another car. Stopping banks the chain; a spin or a wall hit loses it.
+  It has its own leaderboard.
+- **Zone editor** in setup (**Zones...** on the last page, or `gradient-drift-setup zones <server or
+  track>`). Drag, draw, delete or change zones on a map of the course, and load a recording to see
+  how drivers fill them. Your zones are kept when the track's data is made again.
+
+### Recording and logs
+
+- `RecordPlayers` (off by default; not yet tested with other players online) records every connected
+  player's car into a compressed file per server start. Players appear only as a salted hash of their
+  Steam ID.
+- `TelemetrySkipEmptyServer` (on by default): no telemetry while no player is on, where a night of bots
+  alone used to fill the file.
+- The scorecard splits out chase hits (a chaser touching the car it chases) and the share of time a
+  bot slowed for another car. Telemetry logs `AvoidShare` and `ChaseLeadId`.
+- AI Car Monitor (`tools/ai_car_monitor.py`) files are about 15 times smaller: every car 20 times a
+  second, only the values the game really sends, written straight to `.csv.gz`.
+
+### Removed
+
+- The code of the tandem trains retired in v0.3.0, with the settings `TrainSize`, `TandemGapSeconds`,
+  `TandemGapVariation`, `TandemMinGapMeters` and `TandemLateralOffsetMeters`, the telemetry columns
+  `FollowLeadId`, `FollowPlace`, `FollowDelayMs`, `FollowGapM` and `FollowOffsetM`, the scorecard's
+  `following_minutes` and `drift_rl/tandem_report.py`. Tandems come from bots chasing players and each
+  other (`ChasePlayers`, `ChaseBots`), as before.
+
+### For people training their own policies
+
+- `train_ppo_gpu.py --style-share` trains the four style dials as policy inputs. Older policies still
+  load, and `--init-policy` and `--kickstart` widen them. `style_report.py` checks a policy follows its
+  dials, and `drive_report.py` grades fixed dials (`policy.json@angle,swing,commit,smooth`), with a
+  new `angle` column and `--seed`.
+- Fine-tuning keeps the starting policy's drift: episodes rehearse the old tasks, an anchor term keeps
+  the policy near where it started on them, and the value warm-up leaves the actor alone (also with
+  `--resume`).
+- `--curated-leads SHARE` limits the chase episodes that follow hard-to-follow leads, and
+  `chase_report.py --by-lead` marks those leads. `--chase-gap-crowd FILE` asks for chase gaps in public
+  drivers' proportions.
+- The simulator has the plugin's standstill fix and body wall contact.
+- `setup_track.py` builds the zones and the drift line (`--drift-line off` keeps the AI line as it is).
+  For data made before, run `zone_line.py` once, and again after editing zones; `--undo` puts the line
+  back. Then run setup to put it in the server.
+- `pace_model 4` scales the pace reference where public drivers have been recorded (`crowd_fit.py`).
+- `FittedTireCorrection`, a policy-file setting (off by default), adds a sideways-force correction
+  fitted to Assetto Corsa recordings. A policy has to be trained with it.
+- New reports: `zone_report.py` (how well a policy fills each zone), `car_contacts.py` (how cars met in
+  a telemetry file) and `tools/players_to_monitor.py` (turns a `RecordPlayers` file into AI Car Monitor's
+  format).
 
 ## v0.3.1
 
