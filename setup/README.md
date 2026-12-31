@@ -83,7 +83,8 @@ gradient-drift-<version>/
 Use the folder for the machine you run setup on; the other can be deleted. Setup finds the plugin
 beside it and installs it on the server (or updates an older one). It carries its own Python and
 Qt; nothing to install. Track data setup made before (its `tracks` folder) is kept per folder:
-copy `tracks` over from an older setup folder to skip making it again. The plugin can live anywhere else too: pick its
+copy `tracks` over from an older setup folder to skip making it again (leave it behind when a
+release's notes say the track data improved, as v0.4.0's do). The plugin can live anywhere else too: pick its
 `GradientDriftPlugin` folder under **Plugin build** on the last page, or give `--plugin`.
 
 The zip is about 290 MB, about half for each system (most of it is the track tools).
