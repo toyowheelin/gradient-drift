@@ -15,6 +15,12 @@ when releasing.
   stuck resets. `BotStyleSmooth` stays 0 (with this policy it doubled the swinging). Set the two dials to
   0 for the policy's own style. Run setup to install it.
 
+- **Bots chase closer, and join from further back.** New defaults: `ChaseGapMeters` 1 (was 2),
+  `ChaseTimeGapSeconds` 0.1 (was 0.2), `ChasePaceMaxPercent` 130 (was 110) and `ChaseOptInMeters` 20
+  (was 7.5). On a server bots followed a player at 4.9 - 5.5 m (median, body to body); people follow each
+  other at about 4 m. Settings already in your `extra_cfg.yml` are kept. For the old behaviour, set the
+  old values.
+
 - Bots on an empty server drive as trained: with nobody connected AssettoServer ticks about twice a
   second, and the plugin stepped the bots by one capped 0.2 s step, where the policy is trained on
   48 - 65 ms steps. At slow corners they spun on 44 - 77% of passes (none with a player on). A long tick
@@ -179,8 +185,6 @@ when releasing.
   scaled where public drivers have been recorded (`drift_rl/crowd_fit.py` on AI Car Monitor
   recordings). Klutch Kickers goes up 9%; Drift Playground and every other track are unchanged.
   Setup remakes an older pace reference.
-- `ChaseTimeGapSeconds` defaults to 0.25 (was 0.2): with `ChaseGapMeters` 2 it is the gap public
-  drivers settle at behind each other, 5.5 m at 50 km/h.
 - Trainer: `--chase-gap-crowd FILE` asks for chase gaps in the public drivers' proportions.
 - Setup puts the AI line where AssettoServer 0.0.54 reads it on a track with layouts:
   `content/tracks/<track>/ai/fast_lane.ai`. It used to go in the layout's own `ai` folder, which

@@ -59,7 +59,7 @@ Map what they see to the smallest change (check names and ranges in SETTINGS.md)
 | Bots slide less with several out | `BotPaceMinPercent` back toward 85 |
 | Bots hit players they chase, gap p50 too short | `ChaseGapMeters` up 0.5 to 1, or `ChaseTimeGapSeconds` up 0.1 |
 | Chase gap too loose, band share low | `ChaseGapMeters` down, `ChaseResponseSeconds` down 0.1 |
-| Bots won't join a tandem | `ChaseOptInMeters` up (10 to 12) |
+| Bots won't join a tandem | `ChaseOptInMeters` up (25 to 30; it is 20 by default) |
 | Too many bot trains / bots should stay spread | `ChaseBots: false`, or `ChaseTrainMax` down |
 | Bots drive off and leave the player | `LeadPlayers: true` |
 | All bots look the same | `BotStyleSpread` 0.4 to 0.7, `BotSkillSpread` 0.1 to 0.2, or named `BotStyles` |
