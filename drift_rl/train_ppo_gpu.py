@@ -251,7 +251,7 @@ def main():
                     help='train the style dials (drift_env STYLE_*): this share of episodes draws each dial evenly '
                          'from -RANGE .. RANGE (--style-range), the rest drive at 0 (the policy\'s own style)')
     ap.add_argument('--style-range', type=float, default=1.0,
-                    help='with --kickstart, only the episodes at style 0 are pulled toward the teacher')
+                    help='with --kickstart toward a policy without the dials, only the episodes at style 0 are pulled')
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--eval-minutes', type=float, default=1.0, help='wall-clock time between evaluations')
     ap.add_argument('--eval-episodes', type=int, default=128)
@@ -269,8 +269,9 @@ def main():
                          'track, so the old task keeps being practised (rehearsal; CLEAR, Rolnick et al. 2019, '
                          'https://arxiv.org/abs/1811.11682). Raise --envs by those groups x --group')
     ap.add_argument('--rehearse-groups', type=int, default=1, help='with --rehearse-tracks: groups per track')
-    ap.add_argument('--kickstart-where', choices=['all', 'rehearsal'], default='all',
-                    help="which cars the kickstart pulls toward the teacher: all, or only the rehearsal groups and "
+    ap.add_argument('--kickstart-where', choices=['all', 'rehearsal', 'alone'], default='all',
+                    help="which cars the kickstart pulls toward the teacher: all, alone (every car while it has no lead "
+                         "ahead, so the chase is free to change and solo driving is not), or only the rehearsal groups and "
                          "the generated courses (the old tasks) so the new task is left to the reward. With "
                          "--kickstart set to the starting policy itself and a --kickstart-floor this is the anchor "
                          "that keeps what the starting policy could do (Wolczyk et al. 2024, "
@@ -368,6 +369,17 @@ def main():
                     help="the discriminator's gradient penalty on the human's pairs (its inputs scaled to the human's "
                          "spread). 10 with unscaled inputs left it unable to tell the cars from the human (combo_all)")
     ap.add_argument('--amp-steps', type=int, default=8, help='discriminator minibatch steps per update')
+    ap.add_argument('--follow', default=None, metavar='NPZ',
+                    help='with --chase: follow the lead as recorded drivers do. A second discriminator learns to tell '
+                         'how the cars follow (the gap between the bodies, how far inside the lead\'s path, the angle '
+                         'against the lead\'s, the brake, over the last second) from the people in this file '
+                         '(follow_style.py), and a car is paid up to --follow-weight a tick for following it takes for '
+                         'a person\'s. Nothing while it is not following')
+    ap.add_argument('--follow-weight', type=float, default=3.0,
+                    help='the most a tick of following pays, in the task reward\'s units. The chase\'s own pays ask for one '
+                         'gap, the lead\'s angle and its line: turn them down with it (--reward chase_proximity_per_m=1 '
+                         'chase_angle_per_m=0 chase_line_per_m=0), or they hold the car where they always did')
+    ap.add_argument('--follow-steps', type=int, default=8, help='follow discriminator minibatch steps per update')
     ap.add_argument('--history-frames', type=int, default=0, metavar='K',
                     help='short-history input (RMA-style, Kumar et al. 2021, https://arxiv.org/abs/2107.04034): the '
                          'policy also reads HISTORY_INPUTS as they were 1 .. K x --history-every ticks ago, so it can '
@@ -673,6 +685,10 @@ def main():
                 sys.exit(f"--chase: no ghosts for {t}; make them with record_ghosts.py --track {t}")
         print(f"chase: {args.chase:.0%} of episodes behind a ghost leader ({', '.join(f'{t} {len(w.ghosts)}' for t, w in zip(tracks, worlds))}), "
               f"asked gap {args.chase_gap[0]:g} - {args.chase_gap[1]:g}", flush=True)
+    if args.follow:
+        if args.chase <= 0.0:
+            sys.exit('--follow needs --chase')
+        env_cfg.follow = True
     if args.chase_scenarios and args.chase <= 0.0:
         sys.exit('--chase-scenarios needs --chase')
     if args.chase_touch_push and args.chase <= 0.0:
@@ -746,6 +762,8 @@ def main():
             rehearse_worlds += [rw] * args.rehearse_groups
         print(f"rehearsal: {len(rehearse_worlds)} more groups drive {', '.join(tracks)} as in "
               f"{os.path.abspath(args.rehearse_tracks)}", flush=True)
+    if args.kickstart_where == 'alone' and not (args.kickstart and args.chase > 0.0):
+        sys.exit('--kickstart-where alone needs --kickstart and --chase')
     if args.kickstart_where == 'rehearsal' and not (args.rehearse_tracks or args.generated):
         sys.exit('--kickstart-where rehearsal needs --rehearse-tracks or --generated (the cars it pulls)')
     multi = len(worlds) > 1 or bool(pool) or bool(rehearse_worlds)
@@ -865,6 +883,7 @@ def main():
                                              or t_hist.get('every') != args.history_every):
             sys.exit(f"--kickstart {args.kickstart}: its history block (slots {t_hist.get('slots')}, every "
                      f"{t_hist.get('every')}) is not the one this run builds")
+        teacher_reads_style = (t_n if t_idx is None else t_base) >= de.STYLE_OBS_SLOT + de.N_STYLE_OBS
         t_names = list(tp.meta.get('obs_names') or [])[:min(t_n if t_idx is None else t_base, de.OBS_SIZE)]
         if t_names:
             bad = [j for j, nm in enumerate(t_names) if nm != de.OBS_NAMES[j] and j != de.SLIDING_GRIP_OBS_SLOT]
@@ -933,6 +952,19 @@ def main():
         amp_min_speed = amp_reference.MIN_KMH / 3.6 / 25.0
         print(f"AMP: {len(amp_expert):,} human state pairs from {args.amp}; style reward up to {args.amp_weight:g} a tick", flush=True)
 
+    # the follow reward (--follow): its discriminator and the people's readings
+    follow_d = None
+    if args.follow:
+        import follow_style
+        from style_discriminator import StyleDiscriminator
+        _ref = np.load(args.follow)
+        if [int(_ref[k]) for k in ('frames', 'frame_ticks', 'average_ticks')] != \
+                [follow_style.FRAMES, follow_style.FRAME_TICKS, follow_style.AVERAGE_TICKS]:
+            sys.exit(f'{args.follow} was made by another follow_style.py: make it again')
+        follow_d = StyleDiscriminator(_ref['readings'], dev)
+        print(f"follow: {len(_ref['readings']):,} readings of {int(_ref['driver'].max()) + 1} people from {args.follow}; "
+              f"up to {args.follow_weight:g} a tick of following", flush=True)
+
     # running statistics, kept in float64 on the network's device
     f64 = torch.float64
     obs_mean = torch.zeros(IN, dtype=f64, device=dev)
@@ -981,6 +1013,8 @@ def main():
         steps_done, lr = ck['steps_done'], ck['lr']
         if amp_d is not None and ck.get('amp_d') is not None:
             amp_d.load_state_dict(ck['amp_d'])
+        if follow_d is not None and ck.get('follow_d') is not None:
+            follow_d.load_state_dict(ck['follow_d'])
         if adr is not None and ck.get('adr'):
             adr.update(ck['adr'])
         freeze_obs_norm = ck.get('freeze_obs_norm', False)
@@ -1246,7 +1280,8 @@ def main():
                     'ret_count': ret_count, 'steps_done': steps_done, 'lr': lr, 'hidden': args.hidden,
                     'layers': args.layers, 'vf_hidden': args.vf_hidden, 'branch_layers': args.branch_layers,
                     'freeze_obs_norm': freeze_obs_norm, 'grip_low_now': grip_low_now(), 'best_eval': best_eval,
-                    'amp_d': amp_d.state_dict() if amp_d is not None else None, 'adr': adr},
+                    'amp_d': amp_d.state_dict() if amp_d is not None else None,
+                    'follow_d': follow_d.state_dict() if follow_d is not None else None, 'adr': adr},
                    os.path.join(out_dir, 'checkpoint.pt'))
 
     N, T = n_envs, (args.rollout or (32 if sim == 'gpu' else 64))
@@ -1256,7 +1291,7 @@ def main():
     lead_buf = torch.zeros((T, N), dtype=f32, device=dev)
     teach_buf = torch.zeros((T, N, de.ACT_SIZE), dtype=f32, device=dev) if teacher else None
     # with the style dials: the kickstart pulls only the episodes driving the policy's own style
-    # (every dial 0) toward the teacher, which cannot see the dials; the rest are left to the reward
+    # (every dial 0) toward a teacher that cannot see the dials; the rest are left to the reward
     teach_mask = torch.ones((T, N), dtype=f32, device=dev) if teacher else None
     # --kickstart-where rehearsal: only the cars on the old tasks (rehearsal groups, generated courses)
     where_mask = torch.ones(N, dtype=f32, device=dev)
@@ -1264,6 +1299,7 @@ def main():
         where_mask.zero_()
         where_mask[n_fixed_main * args.group:] = 1.0     # fixed tracks first, then rehearsal, then generated
         print(f"kickstart pulls {int(where_mask.sum())} of {N} cars (rehearsal groups and generated courses)", flush=True)
+    anchor_alone = args.kickstart_where == 'alone'
     style_slots = slice(de.STYLE_OBS_SLOT, de.STYLE_OBS_SLOT + de.N_STYLE_OBS)
     priv_buf = torch.zeros((T, N, n_priv), dtype=f32, device=dev)
     cat_buf = torch.zeros((T, N), dtype=f32, device=dev)
@@ -1274,6 +1310,12 @@ def main():
         amp_pre = torch.zeros((T, N, len(amp_slots)), dtype=f32, device=dev)
         amp_post = torch.zeros((T, N, len(amp_slots)), dtype=f32, device=dev)
         amp_log = {}
+    if follow_d is not None:
+        # this rollout's following, after the last SPAN - 1 ticks of the one before
+        f_keep = follow_style.SPAN - 1
+        follow_buf = torch.zeros((f_keep + T, N, de.N_FOLLOW), dtype=f32, device=dev)
+        f_back = torch.as_tensor(follow_style.reading_offsets(), device=dev)
+        follow_log = {}
     no_priv = torch.zeros((N, 0), dtype=f32, device=dev)
 
     def priv_now():
@@ -1419,6 +1461,8 @@ def main():
             if multi and pool and args.swap_updates and update % args.swap_updates == 0:
                 o, restarted = env.rotate()
                 obs = o.to(dev)
+                if follow_d is not None:
+                    follow_buf[:, restarted.to(dev)] = 0.0
                 running_ret[restarted.to(dev)] = 0.0
             env.set_sliding_grip_low(grip_low_now())
             if pace_range != (0.0, 0.0):
@@ -1435,8 +1479,10 @@ def main():
                     if teacher:
                         teach_buf[t] = teacher(hx)       # the base inputs, then the history block if it reads one
                         teach_mask[t] = where_mask
-                        if args.style_share:
-                            teach_mask[t] = where_mask * (obs[:, style_slots].abs().sum(dim=1) == 0).to(f32)
+                        if anchor_alone:
+                            teach_mask[t] = where_mask * (lead_buf[t] < 0.5).to(f32)
+                        if args.style_share and not teacher_reads_style:
+                            teach_mask[t] = teach_mask[t] * (obs[:, style_slots].abs().sum(dim=1) == 0).to(f32)
                     mu = actor(x, lead_buf[t])
                     a = mu + log_std.exp() * torch.randn_like(mu)
                     obs_buf[t], act_buf[t] = x, a
@@ -1478,6 +1524,9 @@ def main():
                         if bool(done.any()):
                             post[done] = torch.nan_to_num(env.final_obs.to(dev)[done][:, amp_slots].to(f32))
                         amp_post[t] = post
+                    if follow_d is not None:
+                        # an ended car's row is already its next episode's, with no lead yet: not following
+                        follow_buf[f_keep + t] = env.follow.to(dev, f32)
                     # reward scaling by the running std of the discounted return
                     running_ret = running_ret * args.gamma + r
                     ret_mean, ret_var, ret_count = rms_update(ret_mean, ret_var, ret_count, running_ret)
@@ -1507,6 +1556,16 @@ def main():
                     style = style * (amp_pre[:, :, 0] > amp_min_speed).to(f32)
                     rew_buf += args.amp_weight * style / float(ret_var.sqrt() + 1e-8)
                     amp_log['style'] = float(style.mean())
+                if follow_d is not None:
+                    on = follow_buf[:, :, 0].unfold(0, follow_style.SPAN, 1).min(dim=2).values > 0.5      # (T, N)
+                    ft, fn = torch.nonzero(on, as_tuple=True)
+                    follow_x = follow_buf[(ft + f_keep)[:, None, None] - f_back[None], fn[:, None, None], 1:].mean(dim=2).reshape(len(ft), -1)
+                    follow_log = {'share': float(on.to(f32).mean())}
+                    if len(ft):
+                        pay = follow_d.reward(follow_x)
+                        rew_buf[ft, fn] += args.follow_weight * pay / float(ret_var.sqrt() + 1e-8)
+                        follow_log.update(pay=float(pay.mean()), now=follow_x[:, :de.N_FOLLOW - 1].mean(dim=0).tolist())
+                    follow_buf[:f_keep] = follow_buf[T:].clone()
                 steps_done += N * T
 
                 adv = torch.zeros((T, N), dtype=f32, device=dev)
@@ -1636,6 +1695,8 @@ def main():
                     d_losses.append(float(d_loss.detach()))
                     amp_log['d_human'], amp_log['d_cars'] = float(de_out.detach().mean()), float(da_out.detach().mean())
                 amp_log['d_loss'] = float(np.mean(d_losses)) if d_losses else float('nan')
+            if follow_d is not None and len(follow_x) >= 256:
+                follow_log['people'], follow_log['cars'] = follow_d.update(follow_x, args.follow_steps, mb)
             # hold the policy change per update near --target-kl by adapting the learning rate
             if skipped_steps:
                 print(f'  skipped {skipped_steps} gradient steps with a non-finite loss at {steps_done:,} ticks '
@@ -1696,6 +1757,10 @@ def main():
                       + (f"  kickstart {kick_w:.2f} (off by {kick_err:.3f})" if kick_w > 0.0 else "")
                       + (f"  amp style {amp_log.get('style', 0):.2f} D human {amp_log.get('d_human', 0):+.2f} cars {amp_log.get('d_cars', 0):+.2f}"
                          if amp_d is not None else "")
+                      + (f"  follow {follow_log['share']:.0%} pay {follow_log.get('pay', 0):.2f} D people {follow_log.get('people', 0):+.2f} "
+                         f"cars {follow_log.get('cars', 0):+.2f} gap {follow_log['now'][0]:.1f}m inside {follow_log['now'][1]:+.2f}m "
+                         f"angle {follow_log['now'][2]:+.1f} brake {follow_log['now'][3]:.2f}"
+                         if follow_d is not None and 'now' in follow_log else "")
                       + (f"  mirror {np.mean(mirror_log):.4f}" if mirror_log else "")
                       + (f"  cat {np.mean(cat_log[-10:]):.3f} of ticks" if cat_log else "")
                       + (f"  adr gap-low {adr['gap_low']:.2f} dr {adr['dr']:.2f}" if adr is not None and adr['gap_low'] is not None else "")

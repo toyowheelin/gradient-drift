@@ -127,7 +127,13 @@ AGPL-3.0 program carry the work, given the notices.
   <https://arxiv.org/abs/1710.06537>.
 * Peng, Ma, Abbeel, Levine and Kanazawa, "AMP: Adversarial Motion Priors for Stylized
   Physics-Based Character Control", SIGGRAPH 2021, <https://arxiv.org/abs/2104.02180> - the
-  trainer's `--amp` (its least-squares discriminator, gradient penalty and style reward).
+  trainer's `--amp` (its least-squares discriminator, gradient penalty and style reward), and
+  `--follow`, the same on how a car follows another.
+* Bhattacharyya et al., "Modeling Human Driving Behavior through Generative Adversarial Imitation
+  Learning", 2020, <https://arxiv.org/abs/2006.06412>, and Li et al., "Learning Agile Skills via
+  Adversarial Imitation of Rough Partial Demonstrations" (WASABI), CoRL 2022,
+  <https://arxiv.org/abs/2206.11693> - a discriminator on how people drive among others, and one that
+  sees only part of the state (`--follow`).
 * Kumar, Fu, Pathak and Malik, "RMA: Rapid Motor Adaptation for Legged Robots", RSS 2021,
   <https://arxiv.org/abs/2107.04034> - adapting from a short history of states and actions (the
   trainer's `--history-frames`; one network reads the history directly, not RMA's two phases).
