@@ -375,8 +375,10 @@ def main():
                          'against the lead\'s, the brake, over the last second) from the people in this file '
                          '(follow_style.py), and a car is paid up to --follow-weight a tick for following it takes for '
                          'a person\'s. Nothing while it is not following')
-    ap.add_argument('--follow-weight', type=float, default=0.5,
-                    help='the most a tick of following pays, in the task reward\'s units')
+    ap.add_argument('--follow-weight', type=float, default=3.0,
+                    help='the most a tick of following pays, in the task reward\'s units. The chase\'s own pays ask for one '
+                         'gap, the lead\'s angle and its line: turn them down with it (--reward chase_proximity_per_m=1 '
+                         'chase_angle_per_m=0 chase_line_per_m=0), or they hold the car where they always did')
     ap.add_argument('--follow-steps', type=int, default=8, help='follow discriminator minibatch steps per update')
     ap.add_argument('--history-frames', type=int, default=0, metavar='K',
                     help='short-history input (RMA-style, Kumar et al. 2021, https://arxiv.org/abs/2107.04034): the '
