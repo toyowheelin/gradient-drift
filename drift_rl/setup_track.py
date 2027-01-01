@@ -96,6 +96,26 @@ def run(module, args):
     mod.main(list(args))
 
 
+def build_course_data(data, name, drift_line=True, inside=None):
+    """Steps 4 and 5, on a track whose geometry, road mesh and AI line are there: the course, its zones,
+    the drift line and what the sensors see. Returns whether the line was moved into the zones. The
+    packaged setup's selftest runs this too, so a step added here is tested in the program."""
+    print('4. course and zones')
+    run('build_course', ['--tracks', data, '--track', name])
+    run('build_zones', ['--tracks', data, '--track', name])
+    # the drift line: the bots follow the AI line, so it is moved into the zones just built (their
+    # point ids are the line's, so they and the edges still fit it); the line and edges as built are
+    # kept as .before_zone_line, and the pace reference is made again for the moved line
+    drift_line = drift_line and os.path.exists(tf.path(data, 'course_zones', name))
+    if drift_line:
+        run('zone_line', ['--tracks', data, '--track', name, '--fresh']
+            + (['--inside', str(inside)] if inside is not None else []))
+
+    print('5. what the sensors see')
+    run('sensor_view', ['--tracks', data, '--track', name])
+    return drift_line
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('track_folder')
@@ -117,6 +137,11 @@ def main(argv=None):
     data = os.path.abspath(args.tracks)
     os.makedirs(tf.folder(data, name), exist_ok=True)
     t0 = time.time()
+    # there until the data is whole: setup makes a track's data again when it finds this, instead of
+    # putting files from a run that stopped half way in a server
+    unfinished = tf.unfinished_path(data, name)
+    with open(unfinished, 'w', encoding='utf-8') as f:
+        f.write("This track's data is being made, or making it stopped half way: run setup_track.py (or setup) again.\n")
 
     print(f'1. geometry of {name}')
     cmd = [track, tf.folder(data, name), '--name', name]
@@ -185,22 +210,11 @@ def main(argv=None):
     else:
         print('  good as it is')
 
-    print('4. course and zones')
-    run('build_course', ['--tracks', data, '--track', name])
-    run('build_zones', ['--tracks', data, '--track', name])
-    # the drift line: the bots follow the AI line, so it is moved into the zones just built (their
-    # point ids are the line's, so they and the edges still fit it); the line and edges as built are
-    # kept as .before_zone_line, and the pace reference is made again for the moved line
-    drift_line = args.drift_line == 'on' and os.path.exists(tf.path(data, 'course_zones', name))
-    if drift_line:
-        run('zone_line', ['--tracks', data, '--track', name, '--fresh']
-            + (['--inside', str(args.drift_line_inside)] if args.drift_line_inside is not None else []))
-
-    print('5. what the sensors see')
-    run('sensor_view', ['--tracks', data, '--track', name])
+    drift_line = build_course_data(data, name, args.drift_line == 'on', args.drift_line_inside)
     world = fs.load_world(data, track=name)
     fs.require_road_mesh(world, data, name)
     fs.require_course(world, data, name)
+    os.remove(unfinished)
 
     if not args.for_setup:
         print('6. checking it')

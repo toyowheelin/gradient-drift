@@ -346,6 +346,10 @@ def test_a_drift_line_gets_its_own_pace_reference(world):
         assert a.read() == b.read()
 
 
+MADE = ('triangles.csv.gz', 'collision.csv.gz', 'collision_grip.csv.gz', 'road_mesh.csv', 'course_edges.csv',
+        'course_zones.csv')
+
+
 def test_an_older_server_is_updated_without_its_track_data(world, tmp_path):
     """A fresh download beside a server an earlier release set up: its pace reference is an earlier
     model's and there is no track data to work a new one out from, so setup makes the track's data
@@ -370,6 +374,31 @@ def test_an_older_server_is_updated_without_its_track_data(world, tmp_path):
         ops = [c.op[0] for c in p.changes]
         assert ops.count('track_data') == 1 and ops.count('pace_reference') == 1, ops
         copied = [c.file for c in p.changes if c.op[0] == 'copy']
-        for kind in ('triangles.csv.gz', 'collision.csv.gz', 'collision_grip.csv.gz', 'road_mesh.csv',
-                     'course_edges.csv', 'course_zones.csv'):
+        for kind in MADE:
             assert copied.count(f'{track}_{kind}') == 1, f'{kind} is not copied once: {copied}'
+
+
+def test_half_made_track_data_is_made_again(world):
+    """setup_track.py stopped half way (its note is still in the track's folder): setup makes the data
+    again, and copies none of what is there as it is."""
+    server, game, plugin, data, track = world
+    import track_files as tf
+    with open(tf.unfinished_path(data, track), 'w') as f:
+        f.write('stopped')
+    p = plan(world)
+    assert not p.blockers, p.blockers
+    ops = [c.op[0] for c in p.changes]
+    assert ops.count('track_data') == 1 and ops.count('pace_reference') == 1, ops
+    made = [c for c in p.changes if c.op[0] == 'copy' and c.file.startswith(f'{track}_')]
+    assert made and all('(made above)' in c.what for c in made), [(c.file, c.what) for c in made]
+
+
+def test_the_packaged_setup_carries_every_track_tool():
+    """setup_track.py runs its steps by name, which PyInstaller cannot see: each has to be in the spec's
+    TRACK_TOOLS, or the program stops at that step (v0.4.0's first build left out zone_line)."""
+    with open(os.path.join(ROOT, 'drift_rl', 'setup_track.py'), encoding='utf-8') as f:
+        steps = set(re.findall(r"""\b(?:run|tools_module)\('(\w+)'""", f.read()))
+    with open(os.path.join(ROOT, 'setup', 'gradient-drift-setup.spec'), encoding='utf-8') as f:
+        listed = re.search(r'TRACK_TOOLS = \[(.*?)\]', f.read(), re.S)[1]
+    assert {'build_zones', 'zone_line', 'track_triangles'} <= steps, steps
+    assert not steps - set(re.findall(r"'([\w.]+)'", listed)), 'not in the spec'

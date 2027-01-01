@@ -58,6 +58,12 @@ def path(tracks_dir, kind, track=TRACK):
     return os.path.join(folder(tracks_dir, track), name(kind, track))
 
 
+def unfinished_path(tracks_dir, track=TRACK):
+    """The note setup_track.py keeps in the track's folder while it makes the data: still there, the
+    files are from a run that stopped half way."""
+    return os.path.join(folder(tracks_dir, track), f'{track}_unfinished.txt')
+
+
 def writable_path(tracks_dir, kind, track=TRACK):
     """path(), with the track's folder made if it is not there yet."""
     os.makedirs(folder(tracks_dir, track), exist_ok=True)
