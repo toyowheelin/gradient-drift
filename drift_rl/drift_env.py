@@ -253,6 +253,21 @@ PRIV_NAMES = (['lead_present', 'gap/20', 'gap_minus_target/5', 'breathe', 'lead_
               + [f'lead_{n}_{h:g}s' for h in (0.5, 1.0, 2.0) for n in ('gap/20', 'line/5', 'slip/(pi/2)')]
               + ['mistake'])
 N_PRIV = len(PRIV_NAMES)
+# How a car follows the one ahead (EnvConfig.follow; follow_style.py, the trainer's --follow), worked
+# out by the same code for the simulator's cars and for recorded drivers: following (1 / 0), the gap
+# between the bodies (m), how far this car is to the inside of where the lead drove (m), its slip angle
+# less the lead's at that spot (deg; - = less angle) and its brake. Following = within FOLLOW_MAX_GAP_M
+# of a lead ahead, within FOLLOW_MAX_SIDE_M of its path of the last FOLLOW_LOOK_S, both moving at
+# FOLLOW_MIN_MS or more. Bodies are FOLLOW_HALF_LENGTH_M x FOLLOW_HALF_WIDTH_M about each car's position:
+# a usual drift car's, on both sides of the comparison (the contact test's outline is a little shorter).
+FOLLOW_NAMES = ['following', 'gap_m', 'inside_m', 'angle_less_lead_deg', 'brake']
+N_FOLLOW = len(FOLLOW_NAMES)
+FOLLOW_MAX_GAP_M = 10.0
+FOLLOW_MAX_SIDE_M = 3.0
+FOLLOW_LOOK_S = 3.0
+FOLLOW_MIN_MS = 7.0
+FOLLOW_HALF_LENGTH_M = 2.2
+FOLLOW_HALF_WIDTH_M = 0.875
 # ghost columns (record_ghosts.py)
 GH_T, GH_X, GH_Z, GH_HEADING, GH_SLIP, GH_YAW, GH_SPEED, GH_ARC, GH_CTE, GH_STEER, GH_PEDAL, GH_BRAKE = range(12)
 GH_COLS = 12        # ghosts recorded before the controls (9 columns) read them as 0
@@ -741,6 +756,8 @@ class EnvConfig:
     chase_touch_push: bool = False
     # also work out the privileged critic's inputs each step (PRIV_NAMES): DriftVecEnv.priv
     privileged: bool = False
+    # also work out how each car follows its lead each step (FOLLOW_NAMES): DriftVecEnv.follow
+    follow: bool = False
     # Plugin settings (the names in GradientDriftConfiguration.cs / extra_cfg.yml) this car is
     # simulated with where they differ from the plugin's defaults - see PLUGIN_SETTING_PARAMS.
     # A policy file carries the ones it was trained with ("plugin_settings") and the plugin
@@ -2110,6 +2127,89 @@ def priv_batch(states, mids, counters, ep, gh, gh_len, lap, priv):
             priv[i, 16] = 1.0
 
 
+@njit(cache=True)
+def _box_gap(x1, z1, h1, x2, z2, h2, half_len, half_wid):
+    """The distance between two equal car bodies, half_len x half_wid about their positions (0 when
+    they overlap)."""
+    best = 1e9
+    apart = False
+    for side in range(2):
+        xa, za, ha, xb, zb, hb = (x1, z1, h1, x2, z2, h2) if side == 0 else (x2, z2, h2, x1, z1, h1)
+        ca, sa = math.cos(ha), math.sin(ha)
+        cb, sb = math.cos(hb), math.sin(hb)
+        fwd_lo = left_lo = 1e9
+        fwd_hi = left_hi = -1e9
+        for k in range(4):                  # a's corners in b's frame: distance from b's body
+            f = half_len if k < 2 else -half_len
+            w = half_wid if k % 2 == 0 else -half_wid
+            px = xa + f * ca - w * sa - xb
+            pz = za + f * sa + w * ca - zb
+            fwd = px * cb + pz * sb
+            left = -px * sb + pz * cb
+            fwd_lo, fwd_hi = min(fwd_lo, fwd), max(fwd_hi, fwd)
+            left_lo, left_hi = min(left_lo, left), max(left_hi, left)
+            best = min(best, math.hypot(max(0.0, abs(fwd) - half_len), max(0.0, abs(left) - half_wid)))
+        if fwd_lo > half_len or fwd_hi < -half_len or left_lo > half_wid or left_hi < -half_wid:
+            apart = True
+    return best if apart else 0.0
+
+
+@njit(cache=True)
+def follow_state(x, z, h, slip, speed, brake, lx, lz, lh, gh, g, k, t, out):
+    """FOLLOW_NAMES for a car at x, z, heading h (rad), with this slip (rad), speed (m/s) and brake,
+    behind a lead now at lx, lz, lh whose recorded run is gh[g], at its time t (sample k)."""
+    out[:] = 0.0
+    if speed < FOLLOW_MIN_MS or gh[g, k, GH_SPEED] < FOLLOW_MIN_MS:
+        return
+    gap = _box_gap(x, z, h, lx, lz, lh, FOLLOW_HALF_LENGTH_M, FOLLOW_HALF_WIDTH_M)
+    if gap > FOLLOW_MAX_GAP_M:
+        return
+    best = 1e18
+    j = k
+    near = k
+    while j >= 0 and gh[g, j, GH_T] >= t - FOLLOW_LOOK_S:
+        d2 = (gh[g, j, GH_X] - x) ** 2 + (gh[g, j, GH_Z] - z) ** 2
+        if d2 < best:
+            best, near = d2, j
+        j -= 1
+    # nearest to where the lead is now = not behind it; to the oldest spot = not on its path
+    if near >= k or near <= j + 1 or best > FOLLOW_MAX_SIDE_M ** 2:
+        return
+    a, b = max(0, near - 2), min(k, near + 2)
+    dx, dz = gh[g, b, GH_X] - gh[g, a, GH_X], gh[g, b, GH_Z] - gh[g, a, GH_Z]
+    n = math.hypot(dx, dz)
+    if n < 0.1:
+        return
+    lead_slip = gh[g, near, GH_SLIP]
+    turn = 1.0 if lead_slip >= 0.0 else -1.0        # a drifting car's nose points into the turn
+    left = (dx * (z - gh[g, near, GH_Z]) - dz * (x - gh[g, near, GH_X])) / n
+    out[0] = 1.0
+    out[1] = gap
+    out[2] = turn * left
+    out[3] = turn * fs.wrap_pi(slip - lead_slip) * (180.0 / math.pi)
+    out[4] = max(0.0, min(1.0, brake))
+
+
+@njit(cache=True, parallel=True)
+def follow_batch(states, diags, prev_act, counters, gh, gh_len, lap, follow):
+    """FOLLOW_NAMES for every car, as things stand now (0s with no lead)."""
+    for i in prange(states.shape[0]):
+        follow[i, :] = 0.0
+        s = states[i]
+        c = counters[i]
+        g = int(c[C_GHOST]) - 1
+        if g < 0 or g >= gh_len.shape[0] or math.isnan(s[S_ARC]):
+            continue
+        t = c[C_GHOST_T]
+        k = _ghost_index(gh, g, gh_len[g], t, int(c[C_GHOST_K]))
+        if k < 0:
+            continue
+        lx, lz, lh, ls, ly, lv, larc, lcte = _lead_state(gh, g, k, t, lap)
+        lx, lz, lh, larc = _lead_offset(c, lx, lz, lh, larc, lap)
+        follow_state(s[S_X], s[S_Z], s[S_HEADING], diags[i, D_RealSlipAngleRad], diags[i, fs.D_SpeedKmh] / 3.6,
+                     prev_act[i, 2], lx, lz, lh, gh, g, k, t, follow[i])
+
+
 @njit(cache=True, parallel=True)
 def step_batch(states, mids, diags, actions, prev_act, counters, ep, params, rw, obs, rewards,
                terminated, truncated, final_obs, ep_out, rnd, env_cfg, episode_ticks,
@@ -2493,6 +2593,7 @@ class DriftVecEnv:
         # be read; a tick apart, near enough for the time-limit bootstrap)
         self.priv = np.zeros((n_envs, N_PRIV))
         self.final_priv = np.zeros((n_envs, N_PRIV))
+        self.follow = np.zeros((n_envs, N_FOLLOW))      # EnvConfig.follow
 
     def _randomise_grip(self, idx):
         for share, names in ((self.cfg.dr_axle_grip, ('DR_FRONT_GRIP_SCALE', 'DR_REAR_GRIP_SCALE')),
@@ -2678,6 +2779,8 @@ class DriftVecEnv:
         if self.cfg.privileged:
             self.final_priv[done_idx] = prev_priv[done_idx]
             priv_batch(self.states, self.mids, self.counters, self.ep, self.gh, self.gh_len, self.lap, self.priv)
+        if self.cfg.follow:
+            follow_batch(self.states, self.diags, self.prev_act, self.counters, self.gh, self.gh_len, self.lap, self.follow)
         return self.obs.copy(), self.rewards.copy(), self.terminated.copy(), self.truncated.copy(), info
 
 

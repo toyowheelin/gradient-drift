@@ -7,7 +7,13 @@ when releasing.
 
 ## Unreleased
 
-Nothing yet.
+### Trainer
+
+- `--follow`: a reward for following the car ahead as recorded drivers do, learned from AI Car Monitor
+  recordings (`follow_style.py`), and `follow_report.py` to compare policies with those drivers. No
+  released policy is trained with it yet.
+- `--kickstart-where alone` keeps a fine-tune's solo driving near the policy it starts from while its
+  chasing changes. A `--kickstart` policy that reads the style dials now pulls at every dial setting.
 
 ## v0.4.0
 

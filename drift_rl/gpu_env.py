@@ -196,6 +196,7 @@ class TorchCpuEnv:
         self.diags, self.states = torch.from_numpy(e.diags), torch.from_numpy(e.states)
         # the privileged critic's inputs (EnvConfig.privileged; drift_env.PRIV_NAMES)
         self.priv, self.final_priv = torch.from_numpy(e.priv), torch.from_numpy(e.final_priv)
+        self.follow = torch.from_numpy(e.follow)        # EnvConfig.follow; drift_env.FOLLOW_NAMES
 
     def set_sliding_grip_low(self, low):
         """Bottom of the range new episodes draw RearSlidingGrip from (the trainer walks it down)."""
@@ -268,6 +269,7 @@ class MultiTrackCpuEnv:
         self.ep_out = cat([e.ep_out for e in G])
         self.priv = cat([e.priv for e in G])
         self.final_priv = cat([e.final_priv for e in G])
+        self.follow = cat([e.follow for e in G])
 
     def set_sliding_grip_low(self, low):
         self.grip_low = low
