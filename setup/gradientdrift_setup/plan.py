@@ -323,10 +323,14 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
     else:
         policy = carried if carried and os.path.exists(carried) else installed
     trained, inputs, paces = policy_facts(policy) if os.path.exists(policy) else (None, 0, None)
+    # data from a run that stopped half way (setup_track.py's note is still there) counts as not there
+    home = track_data or track_data_home()
+    unfinished = os.path.exists(os.path.join(home, server.track, f'{server.track}_unfinished.txt'))
+    whole_data = None if unfinished else track_data
     missing = []
     for pattern in TRACK_FILES:
         name = pattern.format(track=server.track)
-        source = os.path.join(track_data, server.track, name) if track_data else ''
+        source = os.path.join(whole_data, server.track, name) if whole_data else ''
         there = server.data_path(name)
         if name.endswith('_pace_reference.csv'):
             # only the current pace_model's: an older one (an earlier model, or measured by a policy) is made again below
@@ -349,14 +353,13 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
         else:
             missing.append(name)
 
-    sensors = os.path.join(track_data, server.track, f'{server.track}_triangles.csv.gz') if track_data else ''
+    sensors = os.path.join(whole_data, server.track, f'{server.track}_triangles.csv.gz') if whole_data else ''
     if sensors and os.path.exists(sensors) and not walls_only(sensors):
         p.notes.append(f"{server.track}'s track data is from before the sensors saw only solid walls: "
                        f"py {os.path.abspath(os.path.join(_DRIFT_RL, 'sensor_view.py'))} "
                        f"--tracks \"{track_data}\" --track {server.track} remakes what they see")
 
     # the track's data, made from the game install when it is not there yet (drift_rl/setup_track.py)
-    home = track_data or track_data_home()
     surface_grip = os.path.exists(policy) and policy_setting(policy, 'SurfaceGrip') == 1.0
     to_make = [m for m in missing if not m.endswith('_pace_reference.csv')     # training makes that one
                and (surface_grip or not m.endswith('_collision_grip.csv.gz'))
@@ -365,7 +368,7 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
     # new one out from (a fresh download beside a server an earlier one set up): the data is made
     # again, and every file with it, since a new one's line and points need not match the server's
     if (inputs > 54 and f'{server.track}_pace_reference.csv' in missing
-            and not os.path.exists(os.path.join(home, server.track, f'{server.track}_fast_lane.ai'))):
+            and (unfinished or not os.path.exists(os.path.join(home, server.track, f'{server.track}_fast_lane.ai')))):
         to_make = [name for name in (pattern.format(track=server.track) for pattern in TRACK_FILES)
                    if not name.endswith(('_pace_reference.csv',) + PAINT_ONLY_TRACK_FILES)
                    and (surface_grip or not name.endswith('_collision_grip.csv.gz')
@@ -394,7 +397,7 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
     # the track's data is made per point of one AI line (setup_track.py saves it beside the data as
     # <track>_fast_lane.ai, rebuilt down the middle of the road if the game's needed it): the server
     # must run that line, or the course edges and pace reference do not fit it
-    data_line = os.path.join(track_data, server.track, f'{server.track}_fast_lane.ai') if track_data and rel_ai else ''
+    data_line = os.path.join(whole_data, server.track, f'{server.track}_fast_lane.ai') if whole_data and rel_ai else ''
     if data_line and os.path.exists(data_line) and not any(c.op[:1] == ('track_data',) for c in p.changes):
         there = os.path.join(server.folder, rel_ai)
         if not os.path.exists(there):
@@ -411,7 +414,7 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
         # follows the old line's points and corners. The track files' one is set aside when the line
         # changes (zone_line.py), so it is made again here from the new line's shape
         pace_name = f'{server.track}_pace_reference.csv'
-        if (inputs > 54 and track_data and not any(c.file == pace_name for c in p.changes)
+        if (inputs > 54 and whole_data and not any(c.file == pace_name for c in p.changes)
                 and not os.path.exists(os.path.join(track_data, server.track, pace_name))):
             p.changes.append(Change(pace_name, "work out the track's reference speed round the lap for the new AI "
                                     f"line, from its shape, into {os.path.join(track_data, server.track)}, and copy "
@@ -429,7 +432,8 @@ def plan_bot(server, game, car=None, skin=None, bots=1, bot_name='DriftBot', ai_
         # made here from the track's shape (drift_rl/pace_model.py), as training makes it, when the
         # track's data is (or is about to be) there
         made_here = any(c.op[:1] == ('track_data',) for c in p.changes)
-        if made_here or os.path.exists(os.path.join(home, server.track, f'{server.track}_fast_lane.ai')):
+        if made_here or (not unfinished and os.path.exists(
+                os.path.join(home, server.track, f'{server.track}_fast_lane.ai'))):
             p.changes.append(Change(pace_missing[0], "work out the track's reference speed round the lap (what a pace "
                                     "of 100% asks for) from its shape, into "
                                     f"{os.path.join(home, server.track)}, and copy it for the plugin",

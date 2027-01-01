@@ -87,6 +87,7 @@ also no longer sit stuck where they have spun, or drive through guard rails.
   in the layout's own folder, which AssettoServer 0.0.54 never reads.
 - **Setup stopped when updating a server without its track data.** A server set up by an earlier
   release needs a new pace reference, and setup now makes the track's data again for it.
+- Setup makes a track's data again if making it stopped half way, instead of copying what was there.
 - Setup refuses a track whose model files are protected. Its ground came out crumpled, and the bots
   climbed it into the air.
 

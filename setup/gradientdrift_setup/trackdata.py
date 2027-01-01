@@ -16,8 +16,10 @@ def selftest():
     with tempfile.TemporaryDirectory() as tracks:
         name = gt.ensure(tracks, 1, 0)
         print(f'generated {name} ({time.time() - t0:.0f} s)')
-        for module in ('build_road_mesh', 'build_course', 'build_zones', 'sensor_view'):
-            st.run(module, ['--tracks', tracks, '--track', name])
+        st.run('build_road_mesh', ['--tracks', tracks, '--track', name])
+        st.build_course_data(tracks, name)
+        if not os.path.exists(os.path.join(tracks, name, f'{name}_fast_lane.ai.before_zone_line')):
+            raise RuntimeError('the drift line was not made')
         world = fs.load_world(tracks, track=name, fine_margin_m=40.0, fine_cell_size=4.0, rm_cell=6.0)
         fs.require_road_mesh(world, tracks, name)
         fs.require_course(world, tracks, name)
